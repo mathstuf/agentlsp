@@ -32,7 +32,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "agent-client-protocol", specifier = ">=1,<2" },
+    { name = "agent-client-protocol", specifier = ">=1.1,<2" },
     { name = "lsprotocol", specifier = ">=2025" },
     { name = "pygls", specifier = ">=2.1,<3" },
 ]

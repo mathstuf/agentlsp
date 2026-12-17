@@ -3,7 +3,7 @@
 import asyncio
 from dataclasses import dataclass
 
-from acp import PROTOCOL_VERSION, Client, spawn_agent_process
+from acp import PROTOCOL_VERSION, Client, RequestError, spawn_agent_process
 from acp.client.connection import ClientSideConnection
 from acp.schema import (
     AgentMessageChunk,
@@ -114,10 +114,13 @@ class AcpAgent:
     async def _prompt_session(self, session: Session, text: str) -> str:
         self.client.session_id = session.id
         self.client.reply = ""
-        try:
-            response = await session.connection.prompt(
+        turn = asyncio.create_task(
+            session.connection.prompt(
                 session_id=session.id, prompt=[TextContentBlock(text=text)]
             )
+        )
+        try:
+            response = await asyncio.shield(turn)
             reply = self.client.reply.strip()
             if response.stop_reason != "end_turn":
                 raise AgentError(f"the agent stopped: {response.stop_reason}")
@@ -128,9 +131,13 @@ class AcpAgent:
             try:
                 async with asyncio.timeout(1):
                     await session.connection.cancel(session_id=session.id)
-            except Exception:
+                    # Do not collect late chunks as part of the next turn.
+                    await asyncio.shield(turn)
+            except (RequestError, OSError, EOFError):
                 await self.close()
             raise
         finally:
+            if not turn.done():
+                turn.cancel()
             self.client.session_id = None
             self.client.reply = ""

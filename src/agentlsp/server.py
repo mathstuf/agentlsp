@@ -165,6 +165,9 @@ def create_server(command: list[str], cwd: str | None, timeout: float) -> AgentS
                 server.publish(uri)
         except AgentError as error:
             server.warn(str(error))
+        except asyncio.CancelledError:
+            # Complete pygls's executeCommand request when an edit cancels the turn.
+            return
         finally:
             annotation.task = None
             server.jobs.discard(task)
@@ -209,6 +212,8 @@ def create_server(command: list[str], cwd: str | None, timeout: float) -> AgentS
             return answer if id_ in server.annotations else None
         except AgentError as error:
             server.warn(str(error))
+        except asyncio.CancelledError:
+            return None
         finally:
             annotation.task = None
             server.jobs.discard(task)

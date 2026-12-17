@@ -95,13 +95,28 @@ async def exercise_server():
         assert result.version == 2
         assert not result.diagnostics
         assert (await actions(1))[0].title == "Ask Agent"
+
+        change(3, SOURCE.replace("explain this call", "wait for an edit"))
+        (ask,) = await actions(0)
+        pending = asyncio.create_task(execute(ask.command, *ask.arguments))
+        # Wait for the mock to be inside its ACP turn before invalidating it.
+        assert await client._server.stderr.readline() == b"echo agent is waiting\n"
+        change(4, SOURCE)
+        assert await pending is None
+        assert not (await diagnostics.get()).diagnostics
+
+        (ask,) = await actions(0)
+        await execute(ask.command, *ask.arguments)
+        result = await diagnostics.get()
+        assert result.version == 4
+        assert result.diagnostics[0].message.startswith("Session 4, turn 1:")
     finally:
         await client.shutdown_async(None)
         client.exit(None)
         await client.stop()
 
 
-def test_stdio_question_follow_up_and_dismissal():
+def test_stdio_question_follow_up_dismissal_and_cancellation():
     async def run():
         await asyncio.wait_for(exercise_server(), timeout=10)
 

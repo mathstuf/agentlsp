@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import sys
 from itertools import count
 
 from acp import PROTOCOL_VERSION, Agent, run_agent
@@ -21,6 +22,7 @@ class EchoAgent(Agent):
     def __init__(self):
         self.ids = count(1)
         self.turns: dict[str, int] = {}
+        self.blocked: dict[str, asyncio.Event] = {}
 
     def on_connect(self, connection):
         self.connection = connection
@@ -43,6 +45,13 @@ class EchoAgent(Agent):
         text = prompt[0].text
         if turn == 1:
             context = json.loads(text.split("\n", 1)[1])
+            if context["question"] == "wait for an edit":
+                cancelled = asyncio.Event()
+                self.blocked[session_id] = cancelled
+                print("echo agent is waiting", file=sys.stderr, flush=True)
+                await cancelled.wait()
+                del self.blocked[session_id]
+                return PromptResponse(stop_reason="cancelled")
             text = f"{context['question']} → {context['target_line'].strip()}"
             permission = await self.connection.request_permission(
                 session_id=session_id,
@@ -61,6 +70,10 @@ class EchoAgent(Agent):
                 update=AgentMessageChunk(content=TextContentBlock(text=chunk)),
             )
         return PromptResponse(stop_reason="end_turn")
+
+    async def cancel(self, session_id, **kwargs):
+        if session_id in self.blocked:
+            self.blocked[session_id].set()
 
 
 if __name__ == "__main__":
