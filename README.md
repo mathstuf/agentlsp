@@ -3,11 +3,83 @@
 Ask an ACP agent about code in your editor and get an answer attached to the
 buffer as an LSP diagnostic.
 
-## Install
+## Install and configure Neovim
 
 ```sh
 uv tool install .
 ```
+
+Add this checkout to your Neovim runtime path alongside ALE (or use your plugin
+manager). With ALE available, configure the ACP launch command:
+
+```lua
+vim.opt.runtimepath:append("/path/to/agentlsp")
+require("agentlsp").setup({
+  filetypes = { "python", "rust" },
+  agent = { "/path/to/your-sandboxed-acp-launcher" },
+  -- agent_cwd = "/workspace", -- absolute path as the agent sees it
+  -- timeout = 45,            -- seconds per ACP turn
+})
+```
+
+Use Neovim 0.11 or newer with ALE's native LSP integration
+(`g:ale_use_neovim_lsp_api`, enabled by default). If you use explicit
+`g:ale_linters` or `b:ale_linters` lists, add `agentlsp` to each applicable list.
+The `agentlsp` executable must be on Neovim's `PATH`; alternatively pass
+`executable = "/path/to/agentlsp"` to `setup`.
+
+In a named buffer, put a question on its own comment line immediately above the
+line it refers to:
+
+```python
+# agentlsp: explain this call
+results = search(query)
+```
+
+On either line, invoke `:ALECodeAction` and choose **Ask Agent**. The answer
+appears on the code line as an informational diagnostic. Read it with
+`vim.diagnostic.open_float()` or `:ALEDetail`. At the same location,
+`:ALECodeAction` offers **Agent: Dismiss** and **Agent: Continue discussion**.
+Continue prompts for text and shows the reply in a floating window, using the
+ACP session that answered the original question.
+
+The prototype accepts `#`, `//`, `--`, and `;` comment prefixes. It sends a small
+window of unsaved buffer text only when you invoke an action. Editing the
+question, its nearby context, or its location invalidates the annotation.
+Opening and typing in buffers never initiates a model request.
+
+## Agent launch
+
+`agentlsp` is a stdio LSP server. The `agent` array above is the command and
+arguments for the ACP v1 subprocess, corresponding to:
+
+```sh
+agentlsp --agent-cwd /workspace -- /path/to/your-sandboxed-acp-launcher
+```
+
+Use an OS sandbox or container launcher for a real agent. `agentlsp` declines
+ACP tool permission requests and does not offer client filesystem or terminal
+capabilities, but the launcher controls what the agent process itself can
+access. The agent only needs the supplied snippet for these questions; a
+launcher can use an empty working directory and grant only the credentials and
+network access the provider needs. If the launcher changes the working
+directory layout, set `agent_cwd` to the directory inside the sandbox. Otherwise
+it defaults to the LSP workspace root.
+
+For example, if your agent is installed in a Podman image, use a launch argv
+like the following, substituting your image and its ACP command:
+
+```lua
+agent_cwd = "/",
+agent = {
+  "podman", "run", "--rm", "-i", "--read-only",
+  "--tmpfs", "/tmp", "--env", "HOME=/tmp",
+  "your-acp-image", "your-agent", "--acp",
+},
+```
+
+This passes stdin/stdout through without mounting the project or your home.
+Configure provider authentication for that specific image if it needs it.
 
 ## Project instructions
 
@@ -22,4 +94,20 @@ An empty sandbox without the project mounted will not expose those files.
 uv sync
 uv run pytest --basetemp=tmp/pytest
 uvx ruff format --check .
+```
+
+For a no-model editor smoke test, point `agent` at the deterministic test agent
+using the project's Python environment:
+
+```lua
+agent = {
+  "/path/to/agentlsp/.venv/bin/python",
+  "/path/to/agentlsp/tests/echo_agent.py",
+}
+```
+
+To exercise `:ALECodeAction`, diagnostics, and the follow-up float headlessly:
+
+```sh
+ALE_PATH=/path/to/ale nvim --headless -u NONE -i NONE -n -l tests/neovim_smoke.lua
 ```
