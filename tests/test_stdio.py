@@ -110,13 +110,49 @@ async def exercise_server():
         result = await diagnostics.get()
         assert result.version == 4
         assert result.diagnostics[0].message.startswith("Session 4, turn 1:")
+
+        change(5, "a🦆é + b\nfoo()\n")
+        assert not (await diagnostics.get()).diagnostics
+        selection = {
+            "start": {"line": 0, "character": 1},
+            "end": {"line": 0, "character": 4},
+        }
+        await execute(
+            "agentlsp.askSelection", URI, selection, "What is selected?", "stale"
+        )
+        await execute(
+            "agentlsp.askSelection", URI, selection, "What is selected?", "🦆é"
+        )
+        (answer,) = (await diagnostics.get()).diagnostics
+        assert answer.message == 'Session 5, turn 1: What is selected? → "🦆é"'
+        assert answer.range == types.Range(types.Position(0, 1), types.Position(0, 4))
+        assert not await actions(0, 4)
+        assert [action.title for action in await actions(0, 1)] == [
+            "Agent: Dismiss",
+            "Agent: Continue discussion",
+        ]
+
+        change(6, "a🦆ø + b\nfoo()\n")
+        result = await diagnostics.get()
+        assert result.version == 6
+        assert not result.diagnostics
+
+        pending = asyncio.create_task(
+            execute("agentlsp.askSelection", URI, selection, "wait for an edit", "🦆ø")
+        )
+        assert await client._server.stderr.readline() == b"echo agent is waiting\n"
+        change(7, "a🐦ø + b\nfoo()\n")
+        assert await pending is None
+        result = await diagnostics.get()
+        assert result.version == 7
+        assert not result.diagnostics
     finally:
         await client.shutdown_async(None)
         client.exit(None)
         await client.stop()
 
 
-def test_stdio_question_follow_up_dismissal_and_cancellation():
+def test_stdio_questions_and_annotations():
     async def run():
         await asyncio.wait_for(exercise_server(), timeout=10)
 

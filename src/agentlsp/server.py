@@ -13,10 +13,18 @@ from lsprotocol import types
 from pygls.lsp.server import LanguageServer
 
 from .agent import AcpAgent, AgentError, Session
-from .questions import MAX_QUESTION_CHARS, Question, question_at
+from .questions import (
+    MAX_QUESTION_CHARS,
+    MAX_SELECTION_CHARS,
+    Question,
+    SelectionQuestion,
+    question_at,
+    selection_text,
+)
 
 ACTION_KIND = "quickfix.agentlsp"
 ASK = "agentlsp.ask"
+ASK_SELECTION = "agentlsp.askSelection"
 DISMISS = "agentlsp.dismiss"
 DISCUSS = "agentlsp.discuss"
 FOLLOW_UP = "agentlsp.followUp"
@@ -25,7 +33,8 @@ FOLLOW_UP = "agentlsp.followUp"
 @dataclass
 class Annotation:
     uri: str
-    question: Question
+    question: Question | SelectionQuestion
+    range: types.Range
     task: asyncio.Task | None
     answer: str | None = None
     session: Session | None = None
@@ -33,7 +42,12 @@ class Annotation:
 
 class AgentServer(LanguageServer):
     def __init__(self, agent: AcpAgent, cwd: str | None):
-        super().__init__("agentlsp", metadata.version("agentlsp"))
+        # ALE code actions and Neovim can both send updates for the same edit.
+        super().__init__(
+            "agentlsp",
+            metadata.version("agentlsp"),
+            text_document_sync_kind=types.TextDocumentSyncKind.Full,
+        )
         self.agent = agent
         self.agent_cwd = cwd
         self.annotations: dict[str, Annotation] = {}
@@ -53,19 +67,9 @@ class AgentServer(LanguageServer):
             for id_, annotation in self.annotations.items():
                 if annotation.uri != uri or annotation.answer is None:
                     continue
-                question = annotation.question
-                line = question.target_line
-                start = len(question.target) - len(question.target.lstrip())
                 diagnostics.append(
                     types.Diagnostic(
-                        range=types.Range(
-                            start=document.position_to_client_units(
-                                types.Position(line, start)
-                            ),
-                            end=document.position_to_client_units(
-                                types.Position(line, len(question.target))
-                            ),
-                        ),
+                        range=annotation.range,
                         message=annotation.answer,
                         severity=types.DiagnosticSeverity.Information,
                         source="agentlsp",
@@ -85,6 +89,39 @@ class AgentServer(LanguageServer):
         if annotation is not None and annotation.task is not None:
             annotation.task.cancel()
 
+    async def answer(
+        self, uri: str, question: Question | SelectionQuestion, range_: types.Range
+    ):
+        if any(
+            annotation.uri == uri
+            and annotation.range == range_
+            and annotation.question == question
+            for annotation in self.annotations.values()
+        ):
+            return
+
+        id_ = uuid4().hex
+        task = asyncio.current_task()
+        self.jobs.add(task)
+        annotation = Annotation(uri, question, range_, task)
+        self.annotations[id_] = annotation
+        try:
+            session, answer = await self.agent.prompt(question.prompt(), self.cwd())
+            if id_ in self.annotations:
+                annotation.session = session
+                annotation.answer = answer
+                self.publish(uri)
+        except AgentError as error:
+            self.warn(str(error))
+        except asyncio.CancelledError:
+            # Complete pygls's executeCommand request when an edit cancels the turn.
+            return
+        finally:
+            annotation.task = None
+            self.jobs.discard(task)
+            if annotation.answer is None:
+                self.annotations.pop(id_, None)
+
     def warn(self, message: str):
         self.window_show_message(
             types.ShowMessageParams(
@@ -101,6 +138,15 @@ class AgentServer(LanguageServer):
         if capabilities and capabilities.code_action_literal_support:
             return types.CodeAction(title=title, kind=ACTION_KIND, command=command)
         return command
+
+
+def intersects(annotation: types.Range, requested: types.Range) -> bool:
+    start = (annotation.start.line, annotation.start.character)
+    end = (annotation.end.line, annotation.end.character)
+    cursor = (requested.start.line, requested.start.character)
+    if requested.start == requested.end:
+        return start <= cursor < end
+    return start < (requested.end.line, requested.end.character) and cursor < end
 
 
 def create_server(command: list[str], cwd: str | None, timeout: float) -> AgentServer:
@@ -123,21 +169,37 @@ def create_server(command: list[str], cwd: str | None, timeout: float) -> AgentS
         line = params.range.start.line
         lines = document.lines
         question = question_at(lines, line) or question_at(lines, line - 1)
-        if question is None:
-            return []
-        for id_, annotation in server.annotations.items():
-            if annotation.uri == uri and annotation.question == question:
-                if annotation.answer is None:
-                    return []
-                return [
-                    server.action("Agent: Dismiss", DISMISS, id_),
-                    server.action("Agent: Continue discussion", DISCUSS, id_),
-                ]
-        return [
-            server.action(
-                "Ask Agent", ASK, uri, question.comment_line, document.version
+        matching = [
+            (id_, item)
+            for id_, item in server.annotations.items()
+            if item.uri == uri
+            and (
+                item.question == question
+                or (
+                    isinstance(item.question, SelectionQuestion)
+                    and intersects(item.range, params.range)
+                )
             )
         ]
+        actions = []
+        answered = [(id_, item) for id_, item in matching if item.answer is not None]
+        for id_, item in answered:
+            label = f": {item.question.text[:60]}" if len(answered) > 1 else ""
+            actions.extend(
+                [
+                    server.action(f"Agent: Dismiss{label}", DISMISS, id_),
+                    server.action(f"Agent: Continue discussion{label}", DISCUSS, id_),
+                ]
+            )
+        if question is not None and not any(
+            item.question == question for _, item in matching
+        ):
+            actions.append(
+                server.action(
+                    "Ask Agent", ASK, uri, question.comment_line, document.version
+                )
+            )
+        return actions
 
     @server.command(ASK)
     async def ask(uri: str, line: int, version: int):
@@ -146,33 +208,37 @@ def create_server(command: list[str], cwd: str | None, timeout: float) -> AgentS
             server.warn("the buffer changed; invoke Ask Agent again")
             return
         question = question_at(document.lines, line)
-        if question is None or any(
-            annotation.uri == uri and annotation.question == question
-            for annotation in server.annotations.values()
-        ):
+        if question is None:
             return
+        target_line = question.target_line
+        start = len(question.target) - len(question.target.lstrip())
+        range_ = types.Range(
+            start=document.position_to_client_units(types.Position(target_line, start)),
+            end=document.position_to_client_units(
+                types.Position(target_line, len(question.target))
+            ),
+        )
+        await server.answer(uri, question, range_)
 
-        id_ = uuid4().hex
-        task = asyncio.current_task()
-        server.jobs.add(task)
-        annotation = Annotation(uri, question, task)
-        server.annotations[id_] = annotation
-        try:
-            session, answer = await server.agent.prompt(question.prompt(), server.cwd())
-            if id_ in server.annotations:
-                annotation.session = session
-                annotation.answer = answer
-                server.publish(uri)
-        except AgentError as error:
-            server.warn(str(error))
-        except asyncio.CancelledError:
-            # Complete pygls's executeCommand request when an edit cancels the turn.
+    @server.command(ASK_SELECTION)
+    async def ask_selection(uri: str, selection: types.Range, text: str, snapshot: str):
+        document = server.document(uri)
+        if document is None:
+            server.warn("the buffer is no longer open")
             return
-        finally:
-            annotation.task = None
-            server.jobs.discard(task)
-            if annotation.answer is None:
-                server.annotations.pop(id_, None)
+        if not 0 < len(text := text.strip()) <= MAX_QUESTION_CHARS:
+            server.warn(f"enter a question of 1–{MAX_QUESTION_CHARS} characters")
+            return
+        if not snapshot.strip() or len(snapshot) > MAX_SELECTION_CHARS:
+            server.warn(
+                f"select nonblank code of at most {MAX_SELECTION_CHARS} characters"
+            )
+            return
+        source = selection_text(document, selection)
+        if source != snapshot:
+            server.warn("the buffer changed; select the code again")
+            return
+        await server.answer(uri, SelectionQuestion(text, source), selection)
 
     @server.command(DISMISS)
     def dismiss(id_: str):
@@ -225,13 +291,19 @@ def create_server(command: list[str], cwd: str | None, timeout: float) -> AgentS
         if document is None:
             return
         lines = document.lines
-        stale = [
-            id_
-            for id_, annotation in server.annotations.items()
-            if annotation.uri == uri
-            and question_at(lines, annotation.question.comment_line)
-            != annotation.question
-        ]
+        stale = []
+        for id_, annotation in server.annotations.items():
+            if annotation.uri != uri:
+                continue
+            question = annotation.question
+            if isinstance(question, SelectionQuestion):
+                unchanged = (
+                    selection_text(document, annotation.range) == question.source
+                )
+            else:
+                unchanged = question_at(lines, question.comment_line) == question
+            if not unchanged:
+                stale.append(id_)
         for id_ in stale:
             server.remove(id_)
         if stale:

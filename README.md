@@ -48,6 +48,21 @@ window of unsaved buffer text only when you invoke an action. Editing the
 question, its nearby context, or its location invalidates the annotation.
 Opening and typing in buffers never initiates a model request.
 
+### Ask about a selection
+
+Bind `ask_selection` in Visual mode. Select characters or whole lines, then
+press the binding and enter your question. No source comment is needed. The
+agent receives only the selected text (up to 4,000 characters), and the
+answer is attached to that range. The optional normal-mode bindings act on
+annotations at the cursor.
+
+```lua
+local agentlsp = require("agentlsp")
+vim.keymap.set("x", "<leader>aq", agentlsp.ask_selection, { desc = "Ask Agent about selection" })
+vim.keymap.set("n", "<leader>ad", agentlsp.dismiss, { desc = "Dismiss agent annotation" })
+vim.keymap.set("n", "<leader>ac", agentlsp.continue_discussion, { desc = "Continue agent discussion" })
+```
+
 ## Agent launch
 
 `agentlsp` is a stdio LSP server. The `agent` array above is the command and
