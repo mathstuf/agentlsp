@@ -1,0 +1,67 @@
+"""Deterministic ACP agent for integration tests and editor smoke tests."""
+
+import asyncio
+import json
+from itertools import count
+
+from acp import PROTOCOL_VERSION, Agent, run_agent
+from acp.schema import (
+    AgentMessageChunk,
+    DeniedOutcome,
+    InitializeResponse,
+    NewSessionResponse,
+    PermissionOption,
+    PromptResponse,
+    TextContentBlock,
+    ToolCallUpdate,
+)
+
+
+class EchoAgent(Agent):
+    def __init__(self):
+        self.ids = count(1)
+        self.turns: dict[str, int] = {}
+
+    def on_connect(self, connection):
+        self.connection = connection
+
+    async def initialize(self, protocol_version, client_capabilities=None, **kwargs):
+        assert protocol_version == PROTOCOL_VERSION
+        assert not client_capabilities.terminal
+        assert not client_capabilities.fs.read_text_file
+        assert not client_capabilities.fs.write_text_file
+        return InitializeResponse(protocol_version=PROTOCOL_VERSION)
+
+    async def new_session(self, cwd, **kwargs):
+        id_ = str(next(self.ids))
+        self.turns[id_] = 0
+        return NewSessionResponse(session_id=id_)
+
+    async def prompt(self, session_id, prompt, **kwargs):
+        self.turns[session_id] += 1
+        turn = self.turns[session_id]
+        text = prompt[0].text
+        if turn == 1:
+            context = json.loads(text.split("\n", 1)[1])
+            text = f"{context['question']} → {context['target_line'].strip()}"
+            permission = await self.connection.request_permission(
+                session_id=session_id,
+                tool_call=ToolCallUpdate(tool_call_id="test"),
+                options=[
+                    PermissionOption(
+                        option_id="allow", name="Allow", kind="allow_once"
+                    ),
+                ],
+            )
+            assert isinstance(permission.outcome, DeniedOutcome)
+
+        for chunk in (f"Session {session_id}, turn {turn}: ", text):
+            await self.connection.session_update(
+                session_id=session_id,
+                update=AgentMessageChunk(content=TextContentBlock(text=chunk)),
+            )
+        return PromptResponse(stop_reason="end_turn")
+
+
+if __name__ == "__main__":
+    asyncio.run(run_agent(EchoAgent()))
