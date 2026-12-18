@@ -5,17 +5,25 @@ buffer as an LSP diagnostic.
 
 ## Install and configure Neovim
 
+Install the executable from the checkout:
+
 ```sh
 uv tool install .
 ```
 
-Add this checkout to your Neovim runtime path alongside ALE (or use your plugin
-manager). With ALE available, configure the ACP launch command:
+Install this repository as a Neovim plugin with your plugin manager and load
+[ALE](https://github.com/dense-analysis/ale) as a dependency. With Neovim's
+built-in packages, put both repositories under `pack/<group>/opt/` in your
+site directory (with directory names `ale` and `agentlsp`), then use
+`:packadd ale` and `:packadd agentlsp`.
+
+Configure the ACP launch command after loading ALE. This minimal example enables
+only `agentlsp` for Python; add it alongside any linters you already use.
 
 ```lua
-vim.opt.runtimepath:append("/path/to/agentlsp")
+vim.g.ale_linters = { python = { "agentlsp" } }
 require("agentlsp").setup({
-  filetypes = { "python", "rust" },
+  filetypes = { "python" },
   agent = { "/path/to/your-sandboxed-acp-launcher" },
   -- agent_cwd = "/workspace", -- absolute path as the agent sees it
   -- timeout = 45,            -- seconds per ACP turn
@@ -23,10 +31,12 @@ require("agentlsp").setup({
 ```
 
 Use Neovim 0.11 or newer with ALE's native LSP integration
-(`g:ale_use_neovim_lsp_api`, enabled by default). If you use explicit
-`g:ale_linters` or `b:ale_linters` lists, add `agentlsp` to each applicable list.
+(`g:ale_use_neovim_lsp_api`, enabled by default).
 The `agentlsp` executable must be on Neovim's `PATH`; alternatively pass
 `executable = "/path/to/agentlsp"` to `setup`.
+
+See `:help agentlsp` for setup and mappings. For a manual installation, generate
+the help tags once with `:helptags /path/to/agentlsp/doc`.
 
 In a named buffer, put a question on its own comment line immediately above the
 line it refers to:
@@ -50,18 +60,20 @@ Opening and typing in buffers never initiates a model request.
 
 ### Ask about a selection
 
-Bind `ask_selection` in Visual mode. Select characters or whole lines, then
-press the binding and enter your question. No source comment is needed. The
+Bind the selection action in Visual mode. Select characters or whole lines,
+then press the binding and enter your question. No source comment is needed. The
 agent receives only the selected text (up to 4,000 characters), and the
 answer is attached to that range. The optional normal-mode bindings act on
 annotations at the cursor.
 
 ```lua
-local agentlsp = require("agentlsp")
-vim.keymap.set("x", "<leader>aq", agentlsp.ask_selection, { desc = "Ask Agent about selection" })
-vim.keymap.set("n", "<leader>ad", agentlsp.dismiss, { desc = "Dismiss agent annotation" })
-vim.keymap.set("n", "<leader>ac", agentlsp.continue_discussion, { desc = "Continue agent discussion" })
+vim.keymap.set("x", "<leader>aq", "<Plug>(agentlsp-ask-selection)")
+vim.keymap.set("n", "<leader>ad", "<Plug>(agentlsp-dismiss)")
+vim.keymap.set("n", "<leader>ac", "<Plug>(agentlsp-continue-discussion)")
 ```
+
+You can also bind the Lua functions `ask_selection`, `dismiss`, and
+`continue_discussion` from `require("agentlsp")` directly.
 
 ## Agent launch
 

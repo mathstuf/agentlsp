@@ -7,9 +7,10 @@ vim.g.ale_lint_on_enter = 0
 vim.g.ale_lint_on_filetype_changed = 0
 vim.g.ale_lint_on_text_changed = "never"
 vim.cmd.runtime("plugin/ale.vim")
+vim.cmd.runtime("plugin/agentlsp.lua")
+assert(package.loaded.agentlsp == nil, "loading the plugin should defer setup")
 
-local agentlsp = require("agentlsp")
-agentlsp.setup({
+require("agentlsp").setup({
   executable = vim.env.AGENTLSP_BIN or root .. "/.venv/bin/agentlsp",
   agent = { root .. "/.venv/bin/python", root .. "/tests/echo_agent.py" },
 })
@@ -40,9 +41,9 @@ local function float_contains(message)
   end)
 end
 
-vim.keymap.set("x", "Q", agentlsp.ask_selection)
-vim.keymap.set("n", "Q", agentlsp.dismiss)
-vim.keymap.set("n", "gQ", agentlsp.continue_discussion)
+vim.keymap.set("x", "Q", "<Plug>(agentlsp-ask-selection)")
+vim.keymap.set("n", "Q", "<Plug>(agentlsp-dismiss)")
+vim.keymap.set("n", "gQ", "<Plug>(agentlsp-continue-discussion)")
 vim.ui.input = function(_, callback)
   callback("What is selected?")
 end

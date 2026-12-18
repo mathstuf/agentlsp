@@ -1,0 +1,73 @@
+*agentlsp.txt*  Ask ACP agents about code through ALE                *agentlsp*
+
+==============================================================================
+SETUP                                                         *agentlsp-setup*
+
+agentlsp requires Neovim 0.11 or newer, ALE with its native Neovim LSP
+integration enabled, and the `agentlsp` executable. From the checkout, run
+`uv tool install .` to install the executable.
+
+Install this repository and ALE with your plugin manager, or use Neovim's
+|packages|. Load ALE before configuring agentlsp:
+>lua
+  vim.g.ale_linters = { python = { "agentlsp" } }
+  require("agentlsp").setup({
+    filetypes = { "python" },
+    agent = { "/path/to/your-sandboxed-acp-launcher" },
+  })
+<
+Add `agentlsp` to the ALE linter lists for the filetypes you use. Registration
+through `setup()` doesn't change `g:ale_linters` or `b:ale_linters`.
+
+                                                             *agentlsp.setup()*
+`require("agentlsp").setup(opts)` accepts:
+
+  `agent`       Required ACP v1 launch command and arguments as a list. Use
+                your sandbox or container launcher as the executable if
+                the agent shouldn't have direct access to your workspace.
+  `filetypes`   ALE filetypes to register. Defaults to `{ "python" }`.
+  `executable`  Language server executable. Defaults to `"agentlsp"` on PATH.
+  `agent_cwd`   Absolute session directory as seen by the ACP agent. Defaults
+                to the LSP workspace root.
+  `timeout`     Seconds per ACP turn. Defaults to 45.
+
+==============================================================================
+USAGE                                                         *agentlsp-usage*
+
+In a named buffer, select characters or whole lines and invoke the selection
+mapping to enter a question. The agent receives the selected text (at most
+4,000 characters). The answer appears as a diagnostic on the selection.
+
+Alternatively, put an `agentlsp:` question in a comment immediately above the
+code it refers to, and choose Ask Agent from `:ALECodeAction`:
+>python
+  # agentlsp: explain this call
+  results = search(query)
+<
+Read the answer with `:ALEDetail` or |vim.diagnostic.open_float()|. On the
+annotation, `:ALECodeAction` also offers Dismiss and Continue discussion.
+Continuing prompts for a follow-up in the same ACP session and displays the
+reply in a floating window.
+
+==============================================================================
+MAPPINGS                                                   *agentlsp-mappings*
+
+The plugin provides |<Plug>| targets without choosing keys for you:
+>lua
+  vim.keymap.set("x", "<leader>aq", "<Plug>(agentlsp-ask-selection)")
+  vim.keymap.set("n", "<leader>ad", "<Plug>(agentlsp-dismiss)")
+  vim.keymap.set("n", "<leader>ac", "<Plug>(agentlsp-continue-discussion)")
+<
+                                        *<Plug>(agentlsp-ask-selection)*
+Ask about the current characterwise or linewise Visual selection.
+Lua: `require("agentlsp").ask_selection()`
+
+                                        *<Plug>(agentlsp-dismiss)*
+Dismiss the agent annotation at the cursor.
+Lua: `require("agentlsp").dismiss()`
+
+                                        *<Plug>(agentlsp-continue-discussion)*
+Prompt for a follow-up to the agent annotation at the cursor.
+Lua: `require("agentlsp").continue_discussion()`
+
+ vim:tw=78:ts=8:noet:ft=help:norl:
