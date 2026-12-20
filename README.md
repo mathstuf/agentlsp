@@ -84,6 +84,33 @@ arguments for the ACP v1 subprocess, corresponding to:
 agentlsp --agent-cwd /workspace -- /path/to/your-sandboxed-acp-launcher
 ```
 
+### Reply and context limits
+
+The following startup options are available on the server command line.
+Restart the language server after changing them.
+
+| Setting | CLI option | Default |
+| --- | --- | --- |
+| `max_reply_chars` | `--max-reply-chars` | 4,000 |
+| `context_lines` | `--context-lines` | 4 |
+| `context_chars` | `--context-chars` | 1,200 |
+
+`max_reply_chars` must be a positive integer. It caps the text retained from
+each streamed answer, including follow-ups; it does not cap the agent's token
+generation.
+
+For comment questions, each side of the target uses at most `context_lines`
+lines and `context_chars` characters, keeping the text nearest the target.
+Both values must be nonnegative integers; zero for either disables surrounding
+context. Characters are Unicode code points, and line endings count toward
+the context character budget. Only edits within the retained context invalidate
+an annotation, apart from changes to the question, target, or their location.
+
+These settings do not change the 1,600-character target-line prompt cap or the
+4,000-character visual-selection cap.
+
+### Sandboxing
+
 Use an OS sandbox or container launcher for a real agent. `agentlsp` declines
 ACP tool permission requests and does not offer client filesystem or terminal
 capabilities, but the launcher controls what the agent process itself can

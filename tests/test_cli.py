@@ -1,0 +1,81 @@
+import sys
+from unittest.mock import Mock
+
+import pytest
+
+from agentlsp import server
+from agentlsp.questions import ContextLimits
+
+
+@pytest.mark.parametrize(
+    "options,reply_chars,context_limits",
+    [
+        ([], 4_000, ContextLimits()),
+        (
+            [
+                "--max-reply-chars",
+                "8_000",
+                "--context-lines",
+                "8",
+                "--context-chars",
+                "2_000",
+            ],
+            8_000,
+            ContextLimits(lines=8, chars=2_000),
+        ),
+        (
+            ["--max-reply-chars", "1", "--context-lines", "0", "--context-chars", "0"],
+            1,
+            ContextLimits(lines=0, chars=0),
+        ),
+    ],
+)
+def test_main_passes_limits_to_the_server(
+    monkeypatch, options, reply_chars, context_limits
+):
+    create = Mock()
+    monkeypatch.setattr(server, "create_server", create)
+    monkeypatch.setattr(
+        sys, "argv", ["agentlsp", *options, "--", "agent", "--agent-option"]
+    )
+    server.main()
+    create.assert_called_once_with(
+        ["agent", "--agent-option"],
+        None,
+        45,
+        max_reply_chars=reply_chars,
+        context_limits=context_limits,
+    )
+    create.return_value.start_io.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    "option,value,error",
+    [
+        ("--max-reply-chars", "0", "--max-reply-chars must be positive"),
+        ("--max-reply-chars", "-1", "--max-reply-chars must be positive"),
+        ("--context-lines", "-1", "--context-lines must be nonnegative"),
+        ("--context-chars", "-1", "--context-chars must be nonnegative"),
+        (
+            "--max-reply-chars",
+            "1.5",
+            "argument --max-reply-chars: invalid int value: '1.5'",
+        ),
+        (
+            "--context-lines",
+            "nan",
+            "argument --context-lines: invalid int value: 'nan'",
+        ),
+        (
+            "--context-chars",
+            "infinity",
+            "argument --context-chars: invalid int value: 'infinity'",
+        ),
+    ],
+)
+def test_main_rejects_invalid_limits(monkeypatch, capsys, option, value, error):
+    monkeypatch.setattr(sys, "argv", ["agentlsp", option, value, "--", "agent"])
+    with pytest.raises(SystemExit) as exit_info:
+        server.main()
+    assert exit_info.value.code == 2
+    assert capsys.readouterr().err.splitlines()[-1] == f"agentlsp: error: {error}"

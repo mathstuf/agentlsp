@@ -52,11 +52,14 @@ class EchoAgent(Agent):
                 await cancelled.wait()
                 del self.blocked[session_id]
                 return PromptResponse(stop_reason="cancelled")
-            if "selection" in context:
-                code = json.dumps(context["selection"], ensure_ascii=False)
+            if context["question"] == "show context":
+                text = json.dumps(context, ensure_ascii=False)
             else:
-                code = context["target_line"].strip()
-            text = f"{context['question']} → {code}"
+                if "selection" in context:
+                    code = json.dumps(context["selection"], ensure_ascii=False)
+                else:
+                    code = context["target_line"].strip()
+                text = f"{context['question']} → {code}"
             permission = await self.connection.request_permission(
                 session_id=session_id,
                 tool_call=ToolCallUpdate(tool_call_id="test"),

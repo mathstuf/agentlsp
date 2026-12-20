@@ -12,10 +12,12 @@ from uuid import uuid4
 from lsprotocol import types
 from pygls.lsp.server import LanguageServer
 
-from .agent import AcpAgent, AgentError, Session
+from .agent import DEFAULT_MAX_REPLY_CHARS, AcpAgent, AgentError, Session
 from .questions import (
+    DEFAULT_CONTEXT_LIMITS,
     MAX_QUESTION_CHARS,
     MAX_SELECTION_CHARS,
+    ContextLimits,
     Question,
     SelectionQuestion,
     question_at,
@@ -149,8 +151,17 @@ def intersects(annotation: types.Range, requested: types.Range) -> bool:
     return start < (requested.end.line, requested.end.character) and cursor < end
 
 
-def create_server(command: list[str], cwd: str | None, timeout: float) -> AgentServer:
-    server = AgentServer(AcpAgent(command, timeout), cwd)
+def create_server(
+    command: list[str],
+    cwd: str | None,
+    timeout: float,
+    *,
+    max_reply_chars: int = DEFAULT_MAX_REPLY_CHARS,
+    context_limits: ContextLimits = DEFAULT_CONTEXT_LIMITS,
+) -> AgentServer:
+    server = AgentServer(
+        AcpAgent(command, timeout, max_reply_chars=max_reply_chars), cwd
+    )
 
     @server.feature(
         types.TEXT_DOCUMENT_CODE_ACTION,
@@ -168,7 +179,9 @@ def create_server(command: list[str], cwd: str | None, timeout: float) -> AgentS
             return []
         line = params.range.start.line
         lines = document.lines
-        question = question_at(lines, line) or question_at(lines, line - 1)
+        question = question_at(lines, line, context_limits) or question_at(
+            lines, line - 1, context_limits
+        )
         matching = [
             (id_, item)
             for id_, item in server.annotations.items()
@@ -207,7 +220,7 @@ def create_server(command: list[str], cwd: str | None, timeout: float) -> AgentS
         if document is None or document.version != version:
             server.warn("the buffer changed; invoke Ask Agent again")
             return
-        question = question_at(document.lines, line)
+        question = question_at(document.lines, line, context_limits)
         if question is None:
             return
         target_line = question.target_line
@@ -301,7 +314,10 @@ def create_server(command: list[str], cwd: str | None, timeout: float) -> AgentS
                     selection_text(document, annotation.range) == question.source
                 )
             else:
-                unchanged = question_at(lines, question.comment_line) == question
+                unchanged = (
+                    question_at(lines, question.comment_line, context_limits)
+                    == question
+                )
             if not unchanged:
                 stale.append(id_)
         for id_ in stale:
@@ -338,6 +354,24 @@ def main():
         "--timeout", type=float, default=45, help="seconds per ACP turn (default: 45)"
     )
     parser.add_argument(
+        "--max-reply-chars",
+        type=int,
+        default=DEFAULT_MAX_REPLY_CHARS,
+        help=f"maximum characters per reply (default: {DEFAULT_MAX_REPLY_CHARS})",
+    )
+    parser.add_argument(
+        "--context-lines",
+        type=int,
+        default=DEFAULT_CONTEXT_LIMITS.lines,
+        help=f"context lines per side of a target (default: {DEFAULT_CONTEXT_LIMITS.lines})",
+    )
+    parser.add_argument(
+        "--context-chars",
+        type=int,
+        default=DEFAULT_CONTEXT_LIMITS.chars,
+        help=f"context characters per side of a target (default: {DEFAULT_CONTEXT_LIMITS.chars})",
+    )
+    parser.add_argument(
         "agent", nargs=argparse.REMAINDER, help="ACP agent launch argv, after --"
     )
     args = parser.parse_args()
@@ -348,4 +382,16 @@ def main():
         parser.error("--agent-cwd must be absolute")
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error("--timeout must be positive and finite")
-    create_server(command, args.agent_cwd, args.timeout).start_io()
+    if args.max_reply_chars <= 0:
+        parser.error("--max-reply-chars must be positive")
+    if args.context_lines < 0:
+        parser.error("--context-lines must be nonnegative")
+    if args.context_chars < 0:
+        parser.error("--context-chars must be nonnegative")
+    create_server(
+        command,
+        args.agent_cwd,
+        args.timeout,
+        max_reply_chars=args.max_reply_chars,
+        context_limits=ContextLimits(args.context_lines, args.context_chars),
+    ).start_io()

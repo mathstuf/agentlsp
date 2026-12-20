@@ -13,7 +13,7 @@ from acp.schema import (
     TextContentBlock,
 )
 
-MAX_REPLY_CHARS = 4_000
+DEFAULT_MAX_REPLY_CHARS = 4_000
 
 
 class AgentError(Exception):
@@ -21,8 +21,10 @@ class AgentError(Exception):
 
 
 class TextClient(Client):
-    session_id: str | None = None
-    reply = ""
+    def __init__(self, max_reply_chars: int = DEFAULT_MAX_REPLY_CHARS):
+        self.max_reply_chars = max_reply_chars
+        self.session_id: str | None = None
+        self.reply = ""
 
     async def request_permission(self, session_id, tool_call, options, **kwargs):
         return RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
@@ -33,7 +35,7 @@ class TextClient(Client):
             and isinstance(update, AgentMessageChunk)
             and isinstance(update.content, TextContentBlock)
         ):
-            remaining = MAX_REPLY_CHARS - len(self.reply)
+            remaining = self.max_reply_chars - len(self.reply)
             self.reply += update.content.text[:remaining]
 
 
@@ -44,10 +46,16 @@ class Session:
 
 
 class AcpAgent:
-    def __init__(self, command: list[str], timeout: float):
+    def __init__(
+        self,
+        command: list[str],
+        timeout: float,
+        *,
+        max_reply_chars: int = DEFAULT_MAX_REPLY_CHARS,
+    ):
         self.command = command
         self.timeout = timeout
-        self.client = TextClient()
+        self.client = TextClient(max_reply_chars)
         self._turn_lock = asyncio.Lock()
         self._process: asyncio.Task | None = None
         self._ready: asyncio.Future[ClientSideConnection] | None = None
