@@ -20,6 +20,11 @@ function M.register(opts)
   if opts.timeout then
     vim.list_extend(args, { "--timeout", tostring(opts.timeout) })
   end
+  for _, name in ipairs({ "max_reply_chars", "context_lines", "context_chars" }) do
+    if opts[name] ~= nil then
+      vim.list_extend(args, { "--" .. name:gsub("_", "-"), tostring(opts[name]) })
+    end
+  end
   table.insert(args, "--")
   vim.list_extend(args, opts.agent)
 

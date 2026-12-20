@@ -27,6 +27,9 @@ require("agentlsp").setup({
   agent = { "/path/to/your-sandboxed-acp-launcher" },
   -- agent_cwd = "/workspace", -- absolute path as the agent sees it
   -- timeout = 45,            -- seconds per ACP turn
+  -- max_reply_chars = 4000,  -- retained characters per reply
+  -- context_lines = 4,       -- surrounding lines per side
+  -- context_chars = 1200,    -- surrounding characters per side
 })
 ```
 
@@ -86,10 +89,10 @@ agentlsp --agent-cwd /workspace -- /path/to/your-sandboxed-acp-launcher
 
 ### Reply and context limits
 
-The following startup options are available on the server command line.
-Restart the language server after changing them.
+The following startup options are available through Neovim's `setup` or the
+server command line. Restart the language server after changing them.
 
-| Setting | CLI option | Default |
+| Neovim option | CLI option | Default |
 | --- | --- | --- |
 | `max_reply_chars` | `--max-reply-chars` | 4,000 |
 | `context_lines` | `--context-lines` | 4 |

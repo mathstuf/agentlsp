@@ -13,6 +13,9 @@ assert(package.loaded.agentlsp == nil, "loading the plugin should defer setup")
 require("agentlsp").setup({
   executable = vim.env.AGENTLSP_BIN or root .. "/.venv/bin/agentlsp",
   agent = { root .. "/.venv/bin/python", root .. "/tests/echo_agent.py" },
+  max_reply_chars = 256,
+  context_lines = 0,
+  context_chars = 0,
 })
 
 vim.fn.mkdir(root .. "/tmp", "p")
@@ -121,5 +124,43 @@ assert(
     return #vim.diagnostic.get(buffer) == 0
   end),
   "dismissing the annotation did not clear ALE's diagnostic"
+)
+vim.api.nvim_buf_set_lines(buffer, 0, -1, false, {
+  "before",
+  "# agentlsp: show context",
+  "run()",
+  "after",
+})
+vim.api.nvim_win_set_cursor(0, { 2, 0 })
+select_action("1")
+assert(
+  vim.wait(5000, function()
+    local items = vim.diagnostic.get(buffer)
+    return #items == 1 and items[1].message:find("Session 4, turn 1: ", 1, true) == 1
+  end),
+  "the context query did not answer"
+)
+local context_reply = vim.diagnostic.get(buffer)[1].message
+local context = vim.json.decode(context_reply:sub(#"Session 4, turn 1: " + 1))
+assert(context.preceding_code == "" and context.following_code == "", vim.inspect(context))
+assert(context.target_line == "run()", vim.inspect(context))
+select_action("1")
+assert(
+  vim.wait(5000, function()
+    return #vim.diagnostic.get(buffer) == 0
+  end),
+  "dismissing the context query did not clear its answer"
+)
+
+vim.api.nvim_buf_set_lines(buffer, 0, -1, false, {
+  "# agentlsp: explain this call",
+  string.rep("x", 300),
+})
+vim.api.nvim_win_set_cursor(0, { 1, 0 })
+select_action("1")
+local prefix = "Session 5, turn 1: explain this call → "
+assert(
+  diagnostic_is(prefix .. string.rep("x", 256 - vim.fn.strchars(prefix))),
+  "the configured reply limit was not forwarded to the language server"
 )
 print("agentlsp ALE smoke test passed")
