@@ -1,4 +1,5 @@
 import asyncio
+import json
 import sys
 from importlib import metadata
 from pathlib import Path
@@ -155,5 +156,115 @@ async def exercise_server():
 def test_stdio_questions_and_annotations():
     async def run():
         await asyncio.wait_for(exercise_server(), timeout=10)
+
+    asyncio.run(run())
+
+
+async def exercise_configured_limits():
+    client = LanguageClient("test", "0")
+    diagnostics = asyncio.Queue()
+
+    @client.feature(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS)
+    def publish(params: types.PublishDiagnosticsParams):
+        diagnostics.put_nowait(params)
+
+    async def actions():
+        position = types.Position(2, 0)
+        return await client.text_document_code_action_async(
+            types.CodeActionParams(
+                text_document=types.TextDocumentIdentifier(URI),
+                range=types.Range(position, position),
+                context=types.CodeActionContext(diagnostics=[]),
+            )
+        )
+
+    def change(version):
+        client.text_document_did_change(
+            types.DidChangeTextDocumentParams(
+                types.VersionedTextDocumentIdentifier(version, URI),
+                [types.TextDocumentContentChangeWholeDocument("".join(lines))],
+            )
+        )
+
+    lines = [
+        "outside before\n",
+        "before\n",
+        "# agentlsp: show context\n",
+        "run()\n",
+        "after\n",
+        "outside after\n",
+    ]
+    server = Path(sys.executable).with_name("agentlsp")
+    await client.start_io(
+        str(server),
+        "--max-reply-chars",
+        "200",
+        "--context-lines",
+        "1",
+        "--context-chars",
+        "3",
+        "--",
+        sys.executable,
+        str(ECHO_AGENT),
+    )
+    try:
+        await client.initialize_async(
+            types.InitializeParams(capabilities=types.ClientCapabilities())
+        )
+        client.initialized(types.InitializedParams())
+        client.text_document_did_open(
+            types.DidOpenTextDocumentParams(
+                types.TextDocumentItem(URI, "python", 1, "".join(lines))
+            )
+        )
+        (ask,) = await actions()
+        await client.workspace_execute_command_async(
+            types.ExecuteCommandParams(ask.command, ask.arguments)
+        )
+        (answer,) = (await diagnostics.get()).diagnostics
+        assert json.loads(answer.message.split(": ", 1)[1]) == {
+            "question": "show context",
+            "preceding_code": "re\n",
+            "target_line": "run()",
+            "following_code": "aft",
+        }
+
+        text = "🦆" * 300
+        reply = await client.workspace_execute_command_async(
+            types.ExecuteCommandParams("agentlsp.followUp", [answer.data["id"], text])
+        )
+        assert reply == f"Session 1, turn 2: {text}"[:200]
+
+        lines[0] = "changed outside the line budget\n"
+        change(2)
+        assert [action.title for action in await actions()] == [
+            "Agent: Dismiss",
+            "Agent: Continue discussion",
+        ]
+        assert diagnostics.empty()
+
+        lines[1] = "changed before\n"
+        change(3)
+        assert [action.title for action in await actions()] == [
+            "Agent: Dismiss",
+            "Agent: Continue discussion",
+        ]
+        assert diagnostics.empty()
+
+        lines[1] = "changed within the character budget\n"
+        change(4)
+        result = await diagnostics.get()
+        assert result.version == 4
+        assert not result.diagnostics
+        assert [action.title for action in await actions()] == ["Ask Agent"]
+    finally:
+        await client.shutdown_async(None)
+        client.exit(None)
+        await client.stop()
+
+
+def test_stdio_configured_limits_and_context_invalidation():
+    async def run():
+        await asyncio.wait_for(exercise_configured_limits(), timeout=10)
 
     asyncio.run(run())

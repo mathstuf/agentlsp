@@ -13,6 +13,17 @@ MAX_QUESTION_CHARS = 1_000
 MAX_SELECTION_CHARS = 4_000
 
 
+@dataclass(frozen=True)
+class ContextLimits:
+    """Budgets applied independently to each side of a comment target."""
+
+    lines: int = 4
+    chars: int = 1_200
+
+
+DEFAULT_CONTEXT_LIMITS = ContextLimits()
+
+
 def question_prompt(target: str, context: dict[str, str]) -> str:
     return (
         f"Answer the user's question about {target}. "
@@ -81,7 +92,11 @@ def selection_text(document: TextDocument, selection: types.Range) -> str:
     )
 
 
-def question_at(lines: Sequence[str], comment_line: int) -> Question | None:
+def question_at(
+    lines: Sequence[str],
+    comment_line: int,
+    limits: ContextLimits = DEFAULT_CONTEXT_LIMITS,
+) -> Question | None:
     if not 0 <= comment_line < len(lines) - 1:
         return None
 
@@ -93,6 +108,12 @@ def question_at(lines: Sequence[str], comment_line: int) -> Question | None:
     if not target.strip() or DIRECTIVE.fullmatch(target):
         return None
 
-    before = "".join(lines[max(0, comment_line - 4) : comment_line])[-1_200:]
-    after = "".join(lines[comment_line + 2 : comment_line + 6])[:1_200]
+    before = after = ""
+    if limits.lines and limits.chars:
+        before = "".join(lines[max(0, comment_line - limits.lines) : comment_line])[
+            -limits.chars :
+        ]
+        after = "".join(lines[comment_line + 2 : comment_line + 2 + limits.lines])[
+            : limits.chars
+        ]
     return Question(comment_line, text, before, target, after)

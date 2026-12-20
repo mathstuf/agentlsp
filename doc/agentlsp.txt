@@ -30,6 +30,29 @@ through `setup()` doesn't change `g:ale_linters` or `b:ale_linters`.
   `agent_cwd`   Absolute session directory as seen by the ACP agent. Defaults
                 to the LSP workspace root.
   `timeout`     Seconds per ACP turn. Defaults to 45.
+  `max_reply_chars`
+                Maximum retained characters per answer, including follow-ups.
+                Defaults to 4,000; must be a positive integer.
+  `context_lines`
+                Maximum surrounding lines on each side of a comment target.
+                Defaults to 4; must be a nonnegative integer.
+  `context_chars`
+                Maximum surrounding characters on each side of a comment
+                target. Defaults to 1,200; must be a nonnegative integer.
+
+Restart the language server after changing these options. The corresponding
+CLI flags are `--max-reply-chars`, `--context-lines`, and `--context-chars`;
+pass them before the `--` separating the ACP launch command.
+
+Both context budgets apply independently to each side, keeping text nearest
+the target. Zero for either budget disables surrounding context. Characters
+are Unicode code points; context line endings count toward the budget. Edits
+outside the retained context do not invalidate an answer unless the question,
+target, or their location changes.
+
+Reply limits cap retained text, not the agent's token generation. Target lines
+remain capped at 1,600 characters in prompts; visual selections remain capped
+at 4,000 characters.
 
 ==============================================================================
 USAGE                                                         *agentlsp-usage*
