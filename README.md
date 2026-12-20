@@ -118,10 +118,24 @@ An empty sandbox without the project mounted will not expose those files.
 ## Develop
 
 ```sh
-uv sync
-uv run pytest --basetemp=tmp/pytest
-uvx ruff format --check .
+uv sync --locked
+uv run --no-sync pytest --basetemp=tmp/pytest
+uv run --no-sync ruff check src tests
+uv run --no-sync ruff format --check src tests
+git ls-files -z | xargs -0 uv run --no-sync codespell --
+uv run --no-sync zizmor --offline --persona auditor --strict-collection .github
+stylua --check lua plugin tests/neovim_smoke.lua
+uv build --no-sources
 ```
+
+Install StyLua 2.7.0 separately for the Lua formatting check; its configuration
+is in `.stylua.toml`. To apply formatting, run either formatter without `--check`.
+
+GitHub Actions runs these checks on pull requests and pushes to `master`.
+It tests Python 3.11 and exercises ALE with Neovim 0.11.6, 0.12.7, and 0.13.0.
+Actions and the ALE checkout use immutable commit references. Dependabot checks
+action updates weekly with a seven-day cooldown; update tool and editor versions in
+`.github/workflows/ci.yml` when changing the supported versions.
 
 For a no-model editor smoke test, point `agent` at the deterministic test agent
 using the project's Python environment:

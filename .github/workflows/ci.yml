@@ -1,0 +1,119 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  quality:
+    name: Formatting, spelling, and workflow security
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.12"
+          python-version: "3.11"
+          require-checksums: true
+          enable-cache: false
+      - name: Install locked dependencies
+        run: uv sync --locked
+      - name: Check Python formatting
+        run: uv run --no-sync ruff format --check src tests
+      - name: Lint Python
+        run: uv run --no-sync ruff check src tests
+      - name: Check spelling in tracked files
+        run: git ls-files -z | xargs -0 uv run --no-sync codespell --
+      - name: Audit GitHub Actions
+        run: uv run --no-sync zizmor --offline --persona auditor --strict-collection .github
+      - name: Check Lua formatting
+        uses: JohnnyMorganz/stylua-action@76fd70c03e6340ceaf673366712db9b20560b402 # v5.0.0
+        with:
+          token: ${{ github.token }}
+          version: v2.7.0
+          args: --check lua plugin tests/neovim_smoke.lua
+
+  python:
+    name: Python tests and packaging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.12"
+          python-version: "3.11"
+          require-checksums: true
+          enable-cache: false
+      - name: Install locked dependencies
+        run: uv sync --locked
+      - name: Build source and wheel distributions
+        run: uv build --no-sources
+      - name: Run Python tests
+        run: uv run --no-sync pytest --basetemp=tmp/pytest
+
+  neovim:
+    name: Neovim ${{ matrix.neovim }} / ALE
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        neovim: ["v0.11.6", "v0.12.7", "v0.13.0"]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out ALE
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: dense-analysis/ale
+          ref: a389bd1623fa97928b71246b96c834358f72bb6e
+          path: tmp/ale
+          persist-credentials: false
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.12"
+          python-version: "3.11"
+          require-checksums: true
+          enable-cache: false
+      - name: Install locked dependencies
+        run: uv sync --locked
+      - name: Set up Neovim
+        uses: rhysd/action-setup-vim@6bdd3f21930f4d3603cae241f2addd0df566dad8 # v1.6.2
+        with:
+          version: ${{ matrix.neovim }}
+          neovim: true
+      - name: Run headless ALE smoke test
+        env:
+          ALE_PATH: ${{ github.workspace }}/tmp/ale
+        run: nvim --headless -u NONE -i NONE -n -l tests/neovim_smoke.lua
