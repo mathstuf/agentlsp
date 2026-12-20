@@ -1,4 +1,4 @@
-# v0.1.1 (unreleased)
+# v0.1.1
 
 - Add a changelog.
 - Support a `--version` flag to query the version number.
