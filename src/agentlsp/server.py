@@ -345,7 +345,13 @@ def create_server(
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Serve agentlsp over stdio using a configured ACP subprocess."
+        prog="agentlsp",
+        description="Serve agentlsp over stdio using a configured ACP subprocess.",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {metadata.version('agentlsp')}",
     )
     parser.add_argument(
         "--agent-cwd", help="absolute session directory as seen by the agent"
