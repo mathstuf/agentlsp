@@ -75,9 +75,7 @@ jobs:
       - name: Build source and wheel distributions
         run: uv build --no-sources
       - name: Run Python tests
-        run: |
-          mkdir -p tmp
-          uv run --no-sync pytest --basetemp=tmp/pytest
+        run: uv run --no-sync pytest
 
   neovim:
     name: Neovim ${{ matrix.neovim }} / ALE
