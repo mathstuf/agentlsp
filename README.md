@@ -63,6 +63,21 @@ window of unsaved buffer text only when you invoke an action. Editing the
 question, its nearby context, or its location invalidates the annotation.
 Opening and typing in buffers never initiates a model request.
 
+To ask the comment question at the cursor without opening the code-action
+picker, bind the normal-mode action:
+
+```lua
+vim.keymap.set("n", "<leader>aq", "<Plug>(agentlsp-ask)")
+```
+
+The cursor may be on the comment or its target line. The action starts the ALE
+language server if needed and executes only **Ask Agent**, not Dismiss or
+Continue discussion. You can also bind `require("agentlsp").ask` directly:
+
+```lua
+vim.keymap.set("n", "<leader>aq", require("agentlsp").ask)
+```
+
 ### Ask about a selection
 
 Bind the selection action in Visual mode. Select characters or whole lines,
@@ -77,7 +92,7 @@ vim.keymap.set("n", "<leader>ad", "<Plug>(agentlsp-dismiss)")
 vim.keymap.set("n", "<leader>ac", "<Plug>(agentlsp-continue-discussion)")
 ```
 
-You can also bind the Lua functions `ask_selection`, `dismiss`, and
+You can also bind the Lua functions `ask`, `ask_selection`, `dismiss`, and
 `continue_discussion` from `require("agentlsp")` directly.
 
 ## Agent launch

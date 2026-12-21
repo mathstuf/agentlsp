@@ -1,8 +1,13 @@
+# Unreleased
+
+- Support logging ACP interactions.
+- NeoVim: Add a `<Plug>(agentlsp-ask)` binding for easier access to asking an
+  agent about a comment.
+
 # v0.1.1
 
 - Add a changelog.
 - Support a `--version` flag to query the version number.
-- Support logging ACP interactions.
 
 # v0.1.0
 

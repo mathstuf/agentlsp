@@ -118,15 +118,36 @@ function M.ask_selection()
   end)
 end
 
-local function annotation_action(command)
+local function annotation_action(command, range)
   vim.lsp.buf.code_action({
     apply = true,
     context = { only = { "quickfix.agentlsp" } },
+    range = range,
     filter = function(action)
       local value = action.command
       return (type(value) == "table" and value.command or value) == command
     end,
   })
+end
+
+function M.ask()
+  local buffer = vim.api.nvim_get_current_buf()
+  local uri = vim.uri_from_bufnr(buffer)
+  local tick = vim.api.nvim_buf_get_changedtick(buffer)
+  local cursor = vim.api.nvim_win_get_cursor(0)
+  ale.with_client(buffer, function()
+    if
+      not vim.api.nvim_buf_is_loaded(buffer)
+      or vim.api.nvim_buf_get_changedtick(buffer) ~= tick
+      or vim.uri_from_bufnr(buffer) ~= uri
+    then
+      warn("the buffer changed; invoke Ask Agent again")
+      return
+    end
+    vim.api.nvim_buf_call(buffer, function()
+      annotation_action("agentlsp.ask", { start = cursor, ["end"] = cursor })
+    end)
+  end)
 end
 
 function M.dismiss()

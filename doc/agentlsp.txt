@@ -72,6 +72,9 @@ code it refers to, and choose Ask Agent from `:ALECodeAction`:
   # agentlsp: explain this call
   results = search(query)
 <
+Use |<Plug>(agentlsp-ask)| or `require("agentlsp").ask()` on the comment or target
+line to execute Ask Agent directly without the action picker.
+
 Read the answer with `:ALEDetail` or |vim.diagnostic.open_float()|. On the
 annotation, `:ALECodeAction` also offers Dismiss and Continue discussion.
 Continuing prompts for a follow-up in the same ACP session and displays the
@@ -82,10 +85,18 @@ MAPPINGS                                                   *agentlsp-mappings*
 
 The plugin provides |<Plug>| targets without choosing keys for you:
 >lua
+  vim.keymap.set("n", "<leader>aq", "<Plug>(agentlsp-ask)")
   vim.keymap.set("x", "<leader>aq", "<Plug>(agentlsp-ask-selection)")
   vim.keymap.set("n", "<leader>ad", "<Plug>(agentlsp-dismiss)")
   vim.keymap.set("n", "<leader>ac", "<Plug>(agentlsp-continue-discussion)")
 <
+                                        *<Plug>(agentlsp-ask)* *agentlsp.ask()*
+Ask the comment question at the cursor or immediately above it, without the
+code-action picker. Starts the ALE language server if needed. Only an available
+Ask Agent action is executed; Dismiss and Continue discussion are not selected.
+If no unanswered comment question is available, no agent request is made.
+Lua: `require("agentlsp").ask()`
+
                                         *<Plug>(agentlsp-ask-selection)*
 Ask about the current characterwise or linewise Visual selection.
 Lua: `require("agentlsp").ask_selection()`

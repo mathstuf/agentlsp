@@ -35,9 +35,9 @@ vim.cmd.edit(root .. "/tmp/agentlsp-smoke.py")
 vim.bo.filetype = "python"
 local buffer = vim.api.nvim_get_current_buf()
 
-local function diagnostic_is(message)
+local function diagnostic_is(message, target_buffer)
   return vim.wait(5000, function()
-    local items = vim.diagnostic.get(buffer)
+    local items = vim.diagnostic.get(target_buffer or buffer)
     return #items == 1 and items[1].message == message
   end)
 end
@@ -175,6 +175,114 @@ assert(
   diagnostic_is(prefix .. string.rep("x", 256 - vim.fn.strchars(prefix))),
   "the configured reply limit was not forwarded to the language server"
 )
+
+local ask_root = root .. "/tmp/agentlsp-ask"
+vim.fn.mkdir(ask_root, "p")
+vim.cmd.edit(ask_root .. "/question.py")
+vim.bo.filetype = "python"
+vim.b.ale_root = ask_root
+local ask_buffer = vim.api.nvim_get_current_buf()
+vim.api.nvim_buf_set_lines(ask_buffer, 0, -1, false, {
+  "# agentlsp: explain this call",
+  "  run('🦆')",
+})
+assert(
+  #vim.lsp.get_clients({ bufnr = ask_buffer }) == 0,
+  "the ask test must start without an attached client"
+)
+local select = vim.ui.select
+vim.ui.select = function()
+  error("the direct ask action must not open a picker")
+end
+vim.api.nvim_win_set_cursor(0, { 2, #"  run('🦆" })
+require("agentlsp").ask()
+local direct_reply = "Session 1, turn 1: explain this call → run('🦆')"
+assert(
+  diagnostic_is(direct_reply, ask_buffer),
+  "ask() did not start ALE and answer the target line"
+)
+
+local notify = vim.notify
+local no_actions = false
+vim.notify = function(message, ...)
+  if message == "No code actions available" then
+    no_actions = true
+  else
+    notify(message, ...)
+  end
+end
+require("agentlsp").ask()
+assert(
+  vim.wait(5000, function()
+    return no_actions
+  end),
+  "ask() should not choose Dismiss or Continue discussion on an answered question"
+)
+assert(
+  diagnostic_is(direct_reply, ask_buffer),
+  "asking an answered question changed its annotation"
+)
+vim.notify = notify
+
+require("agentlsp").dismiss()
+assert(
+  vim.wait(5000, function()
+    return #vim.diagnostic.get(ask_buffer) == 0
+  end),
+  "the direct ask annotation was not dismissed"
+)
+vim.keymap.set("n", "gA", "<Plug>(agentlsp-ask)")
+vim.cmd.normal({ args = { "gg0gA" } })
+assert(
+  diagnostic_is("Session 2, turn 1: explain this call → run('🦆')", ask_buffer),
+  "the ask binding did not answer the comment line"
+)
+vim.ui.select = select
+
+local ale = require("agentlsp.ale")
+local with_client = ale.with_client
+local code_action = vim.lsp.buf.code_action
+local pending
+local action_options
+local warning
+ale.with_client = function(target_buffer, callback)
+  assert(target_buffer == ask_buffer)
+  pending = callback
+end
+vim.lsp.buf.code_action = function(options)
+  action_options = options
+end
+vim.notify = function(message, level)
+  warning = { message, level }
+end
+local requested_cursor = vim.api.nvim_win_get_cursor(0)
+require("agentlsp").ask()
+vim.api.nvim_win_set_cursor(0, { 2, 0 })
+assert(pending, "ask() did not wait for ALE startup")()
+assert(
+  vim.deep_equal(action_options.range, { start = requested_cursor, ["end"] = requested_cursor })
+)
+assert(action_options.apply)
+assert(action_options.filter({ command = "agentlsp.ask" }))
+assert(action_options.filter({ command = { command = "agentlsp.ask" } }))
+assert(not action_options.filter({ command = "agentlsp.dismiss" }))
+assert(not action_options.filter({ command = { command = "agentlsp.discuss" } }))
+assert(not action_options.filter({ command = "other.ask" }))
+action_options = nil
+require("agentlsp").ask()
+vim.api.nvim_buf_set_lines(ask_buffer, 0, 1, false, { "# agentlsp: changed during startup" })
+assert(pending, "ask() did not wait for ALE startup")()
+assert(not action_options, "ask() requested an action after the buffer changed")
+assert(
+  vim.deep_equal(
+    warning,
+    { "agentlsp: the buffer changed; invoke Ask Agent again", vim.log.levels.WARN }
+  )
+)
+ale.with_client = with_client
+vim.lsp.buf.code_action = code_action
+vim.notify = notify
+
 local log = table.concat(vim.fn.readfile(log_file), "\n")
 for _, event in ipairs({
   "register linter",
