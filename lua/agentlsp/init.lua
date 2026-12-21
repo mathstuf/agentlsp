@@ -1,4 +1,5 @@
 local ale = require("agentlsp.ale")
+local log = require("agentlsp.log")
 
 local M = {}
 
@@ -7,19 +8,23 @@ local function warn(message)
 end
 
 local function execute(client, buffer, command, arguments, on_reply)
+  log.debug("execute command=%s buffer=%d client=%d", command, buffer, client.id)
   local sent = client:request("workspace/executeCommand", {
     command = command,
     arguments = arguments,
   }, function(err, reply)
     if err then
+      log.warning("command failed command=%s code=%s", command, tostring(err.code))
       if err.code ~= vim.lsp.protocol.ErrorCodes.RequestCancelled then
         warn(err.message)
       end
     elseif on_reply then
       on_reply(reply)
     end
+    log.debug("command completed command=%s success=%s", command, tostring(err == nil))
   end, buffer)
   if not sent then
+    log.warning("command not sent: server disconnected")
     warn("the language server disconnected")
   end
 end
@@ -135,6 +140,22 @@ end
 function M.setup(opts)
   assert(vim.fn.has("nvim-0.11") == 1, "agentlsp requires Neovim 0.11 or later")
   assert(opts.agent and #opts.agent > 0, "agentlsp requires an ACP launch command")
+  opts = vim.deepcopy(opts)
+  opts.log_level, opts.log_file = log.configure(opts)
+  log.info(
+    "setup neovim=%s native_lsp=%s",
+    tostring(vim.version()),
+    tostring(vim.g.ale_use_neovim_lsp_api)
+  )
+  vim.api.nvim_create_autocmd({ "LspAttach", "LspDetach" }, {
+    group = vim.api.nvim_create_augroup("agentlsp_logging", { clear = true }),
+    callback = function(event)
+      local client = vim.lsp.get_client_by_id(event.data.client_id)
+      if client and client.server_info and client.server_info.name == "agentlsp" then
+        log.info("%s buffer=%d client=%d", event.event, event.buf, client.id)
+      end
+    end,
+  })
   ale.register(opts)
   vim.lsp.handlers["agentlsp/openDiscussion"] = open_discussion
 end
