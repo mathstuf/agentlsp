@@ -1,8 +1,12 @@
 import asyncio
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from acp.schema import AgentMessageChunk, TextContentBlock
 
+from agentlsp import agent
 from agentlsp.agent import TextClient
 
 
@@ -45,3 +49,52 @@ def test_reply_limits_and_buffers_are_independent_between_clients():
     asyncio.run(stream())
     assert first.reply == "a"
     assert second.reply == "abc"
+
+
+@pytest.mark.parametrize(
+    "names,expected",
+    [
+        ((), {}),
+        (("XDG_RUNTIME_DIR",), {"XDG_RUNTIME_DIR": "/runtime with spaces/🦆"}),
+        (("AGENTLSP_TEST_MISSING",), {}),
+        (
+            ("XDG_RUNTIME_DIR", "AGENTLSP_TEST_EMPTY", "XDG_RUNTIME_DIR"),
+            {"XDG_RUNTIME_DIR": "/runtime with spaces/🦆", "AGENTLSP_TEST_EMPTY": ""},
+        ),
+    ],
+)
+def test_launcher_receives_only_selected_environment_additions(
+    monkeypatch, names, expected
+):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", "/runtime with spaces/🦆")
+    monkeypatch.setenv("AGENTLSP_TEST_EMPTY", "")
+    monkeypatch.setenv("AGENTLSP_TEST_UNSELECTED", "not forwarded")
+    monkeypatch.delenv("AGENTLSP_TEST_MISSING", raising=False)
+    calls = []
+
+    async def run():
+        stream = asyncio.StreamReader()
+        stream.feed_eof()
+        connection = SimpleNamespace(
+            initialize=AsyncMock(
+                return_value=SimpleNamespace(protocol_version=agent.PROTOCOL_VERSION)
+            )
+        )
+
+        @asynccontextmanager
+        async def spawn(_client, *command, env, transport_kwargs):
+            calls.append(env)
+            assert command == ("launcher", "--option")
+            assert env == expected
+            assert transport_kwargs == {"stderr": asyncio.subprocess.PIPE}
+            yield connection, SimpleNamespace(stderr=stream)
+
+        monkeypatch.setattr(agent, "spawn_agent_process", spawn)
+        client = agent.AcpAgent(["launcher", "--option"], 5, agent_env=names)
+        try:
+            assert await client._connect() is connection
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+    assert calls == [expected]

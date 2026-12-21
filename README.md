@@ -25,6 +25,7 @@ vim.g.ale_linters = { python = { "agentlsp" } }
 require("agentlsp").setup({
   filetypes = { "python" },
   agent = { "/path/to/your-sandboxed-acp-launcher" },
+  -- agent_env = { "XDG_RUNTIME_DIR" }, -- extra inherited variable names
   -- agent_cwd = "/workspace", -- absolute path as the agent sees it
   -- timeout = 45,            -- seconds per ACP turn
   -- max_reply_chars = 4000,  -- retained characters per reply
@@ -103,6 +104,35 @@ arguments for the ACP v1 subprocess, corresponding to:
 ```sh
 agentlsp --agent-cwd /workspace -- /path/to/your-sandboxed-acp-launcher
 ```
+
+### Launcher environment
+
+The ACP SDK inherits only a small default set of environment variables, such as
+`HOME` and `PATH`; it does not inherit the entire Neovim/server environment.
+If your launcher needs additional variables, opt in by name:
+
+```lua
+require("agentlsp").setup({
+  agent = { "jai", "opencode", "acp" },
+  agent_env = { "XDG_RUNTIME_DIR" },
+})
+```
+
+The equivalent CLI option is repeatable and goes before `--`:
+
+```sh
+agentlsp --agent-env XDG_RUNTIME_DIR -- jai opencode acp
+```
+
+`agent_env` defaults to an empty list. Selected values are read from the server's
+environment when the subprocess launches, added to the SDK's existing defaults,
+and passed unchanged to the launcher. Unset variables are ignored; set-but-empty
+values are preserved. Supply names only, not `NAME=value` assignments.
+
+Only opt in to variables the launcher needs: these values may also reach the
+agent unless the launcher removes them. agentlsp does not log their values,
+though an agent could print them to the captured stderr stream. Both the server
+executable and Neovim plugin must be updated to use this option.
 
 ### Reply and context limits
 

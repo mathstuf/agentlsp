@@ -19,6 +19,19 @@ end
 
 function M.register(opts)
   local args = {}
+  if opts.agent_env ~= nil then
+    assert(
+      type(opts.agent_env) == "table" and vim.islist(opts.agent_env),
+      "agentlsp: agent_env must be a list of variable names"
+    )
+    for _, name in ipairs(opts.agent_env) do
+      assert(
+        type(name) == "string" and name ~= "" and not name:find("[=%z]"),
+        "agentlsp: agent_env requires nonempty variable names without '=' or NUL"
+      )
+      table.insert(args, "--agent-env=" .. name)
+    end
+  end
   for _, name in ipairs({ "log_level", "log_file" }) do
     vim.list_extend(args, { "--" .. name:gsub("_", "-"), opts[name] })
   end
