@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import sys
 from itertools import count
 
@@ -84,6 +85,14 @@ class EchoAgent(Agent):
 
 
 if __name__ == "__main__":
+    for argument in sys.argv[1:]:
+        if argument.startswith("--expect-env="):
+            name, separator, value = argument.removeprefix("--expect-env=").partition(
+                "="
+            )
+            assert os.environ.get(name) == (value if separator else None), (
+                f"unexpected environment variable: {name}"
+            )
     if "--stderr" in sys.argv:
         print("echo agent stderr", file=sys.stderr, flush=True)
     asyncio.run(run_agent(EchoAgent()))

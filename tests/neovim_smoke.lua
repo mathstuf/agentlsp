@@ -21,9 +21,34 @@ logger.warning("visible warning entry")
 local filtered_log = table.concat(vim.fn.readfile(log_file), "\n")
 assert(filtered_log:find("WARNING agentlsp.editor: visible warning entry", 1, true))
 assert(not filtered_log:find("hidden debug entry", 1, true))
+for _, invalid in ipairs({
+  "XDG_RUNTIME_DIR",
+  { NAME = "value" },
+  { "" },
+  { "NAME=value" },
+  { "BAD\0NAME" },
+  { 1 },
+}) do
+  local ok, err = pcall(require("agentlsp.ale").register, { agent_env = invalid })
+  assert(not ok and tostring(err):find("agent_env", 1, true), tostring(err))
+end
+local environment_value = "private environment value 🦆 = 'with spaces'"
+vim.env.AGENTLSP_SMOKE_ALLOWED = environment_value
+vim.env.AGENTLSP_SMOKE_EMPTY = ""
+vim.env.AGENTLSP_SMOKE_BLOCKED = "not forwarded"
+vim.env.AGENTLSP_SMOKE_MISSING = nil
 require("agentlsp").setup({
   executable = vim.env.AGENTLSP_BIN or root .. "/.venv/bin/agentlsp",
-  agent = { root .. "/.venv/bin/python", root .. "/tests/echo_agent.py" },
+  agent = {
+    root .. "/.venv/bin/python",
+    root .. "/tests/echo_agent.py",
+    "--expect-env=AGENTLSP_SMOKE_ALLOWED=" .. environment_value,
+    "--expect-env=AGENTLSP_SMOKE_EMPTY=",
+    "--expect-env=AGENTLSP_SMOKE_MISSING",
+    "--expect-env=AGENTLSP_SMOKE_BLOCKED",
+    "--expect-env=PATH=" .. vim.env.PATH,
+  },
+  agent_env = { "AGENTLSP_SMOKE_ALLOWED", "AGENTLSP_SMOKE_EMPTY", "AGENTLSP_SMOKE_MISSING" },
   max_reply_chars = 256,
   context_lines = 0,
   context_chars = 0,
@@ -300,4 +325,5 @@ end
 assert(not log:find("explain this call", 1, true), "log contains question text")
 assert(not log:find("run('🦆')", 1, true), "log contains source text")
 assert(not log:find("Session 1, turn 1", 1, true), "log contains reply text")
+assert(not log:find(environment_value, 1, true), "log contains environment value")
 print("agentlsp ALE smoke test passed")

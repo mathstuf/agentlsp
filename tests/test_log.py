@@ -165,7 +165,8 @@ def test_agent_drains_stderr_during_shutdown_and_startup_failure(
         connection = SimpleNamespace(initialize=initialize)
 
         @asynccontextmanager
-        async def spawn(_client, *_command, transport_kwargs):
+        async def spawn(_client, *_command, env, transport_kwargs):
+            assert env == {}
             assert transport_kwargs == {"stderr": asyncio.subprocess.PIPE}
             stream.feed_data(b"startup stderr\n")
             try:

@@ -163,11 +163,15 @@ def create_server(
     cwd: str | None,
     timeout: float,
     *,
+    agent_env: tuple[str, ...] = (),
     max_reply_chars: int = DEFAULT_MAX_REPLY_CHARS,
     context_limits: ContextLimits = DEFAULT_CONTEXT_LIMITS,
 ) -> AgentServer:
     server = AgentServer(
-        AcpAgent(command, timeout, max_reply_chars=max_reply_chars), cwd
+        AcpAgent(
+            command, timeout, agent_env=agent_env, max_reply_chars=max_reply_chars
+        ),
+        cwd,
     )
 
     @server.feature(types.INITIALIZED)
@@ -412,6 +416,13 @@ def main():
         "--agent-cwd", help="absolute session directory as seen by the agent"
     )
     parser.add_argument(
+        "--agent-env",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="inherit an additional environment variable for the ACP launcher (repeatable)",
+    )
+    parser.add_argument(
         "--timeout", type=float, default=45, help="seconds per ACP turn (default: 45)"
     )
     parser.add_argument(
@@ -450,6 +461,8 @@ def main():
         parser.error("provide an ACP agent launch command after --")
     if args.agent_cwd is not None and not os.path.isabs(args.agent_cwd):
         parser.error("--agent-cwd must be absolute")
+    if any(not name or "=" in name or "\0" in name for name in args.agent_env):
+        parser.error("--agent-env requires a nonempty variable name without '=' or NUL")
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error("--timeout must be positive and finite")
     if args.max_reply_chars <= 0:
@@ -475,6 +488,7 @@ def main():
         command,
         args.agent_cwd,
         args.timeout,
+        agent_env=tuple(args.agent_env),
         max_reply_chars=args.max_reply_chars,
         context_limits=ContextLimits(args.context_lines, args.context_chars),
     ).start_io()

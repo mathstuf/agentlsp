@@ -44,10 +44,53 @@ def test_main_passes_limits_to_the_server(
         ["agent", "--agent-option"],
         None,
         45,
+        agent_env=(),
         max_reply_chars=reply_chars,
         context_limits=context_limits,
     )
     create.return_value.start_io.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    "names",
+    [[], ["XDG_RUNTIME_DIR"], ["XDG_RUNTIME_DIR", "XDG_RUNTIME_DIR"]],
+)
+def test_main_passes_selected_environment_names(monkeypatch, names):
+    create = Mock()
+    monkeypatch.setattr(server, "create_server", create)
+    monkeypatch.setattr(server, "configure", Mock())
+    options = [option for name in names for option in ("--agent-env", name)]
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["agentlsp", *options, "--", "agent", "--agent-env", "agent-option"],
+    )
+    server.main()
+    create.assert_called_once_with(
+        ["agent", "--agent-env", "agent-option"],
+        None,
+        45,
+        agent_env=tuple(names),
+        max_reply_chars=4_000,
+        context_limits=ContextLimits(),
+    )
+
+
+def test_create_server_configures_agent_environment():
+    names = "XDG_RUNTIME_DIR"
+    instance = server.create_server(["agent"], None, 45, agent_env=names)
+    assert instance.agent.agent_env == names
+
+
+@pytest.mark.parametrize("name", ["", "NAME=value", "BAD\0NAME"])
+def test_main_rejects_invalid_environment_names(monkeypatch, capsys, name):
+    monkeypatch.setattr(sys, "argv", ["agentlsp", "--agent-env", name, "--", "agent"])
+    with pytest.raises(SystemExit) as error:
+        server.main()
+    assert error.value.code == 2
+    assert capsys.readouterr().err.splitlines()[-1] == (
+        "agentlsp: error: --agent-env requires a nonempty variable name without '=' or NUL"
+    )
 
 
 def test_main_configures_logging_before_starting_server(monkeypatch, tmp_path):

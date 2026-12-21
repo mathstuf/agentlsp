@@ -1,6 +1,7 @@
 """A text-only ACP client with one active turn at a time."""
 
 import asyncio
+import os
 from dataclasses import dataclass
 from time import monotonic
 
@@ -55,10 +56,12 @@ class AcpAgent:
         command: list[str],
         timeout: float,
         *,
+        agent_env: tuple[str, ...] = (),
         max_reply_chars: int = DEFAULT_MAX_REPLY_CHARS,
     ):
         self.command = command
         self.timeout = timeout
+        self.agent_env = agent_env
         self.client = TextClient(max_reply_chars)
         self._turn_lock = asyncio.Lock()
         self._process: asyncio.Task | None = None
@@ -71,6 +74,12 @@ class AcpAgent:
             async with spawn_agent_process(
                 self.client,
                 *self.command,
+                # The SDK merges explicit additions into its filtered defaults.
+                env={
+                    name: os.environ[name]
+                    for name in self.agent_env
+                    if name in os.environ
+                },
                 transport_kwargs={"stderr": asyncio.subprocess.PIPE},
             ) as (connection, process):
                 assert process.stderr is not None

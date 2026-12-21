@@ -29,6 +29,9 @@ through `setup()` doesn't change `g:ale_linters` or `b:ale_linters`.
   `executable`  Language server executable. Defaults to `"agentlsp"` on PATH.
   `agent_cwd`   Absolute session directory as seen by the ACP agent. Defaults
                 to the LSP workspace root.
+  `agent_env`   List of additional environment variable names to inherit from
+                the server for the ACP launcher. Defaults to `{}`.
+                Example: `{ "XDG_RUNTIME_DIR" }`.
   `timeout`     Seconds per ACP turn. Defaults to 45.
   `max_reply_chars`
                 Maximum retained characters per answer, including follow-ups.
@@ -58,6 +61,17 @@ target, or their location changes.
 Reply limits cap retained text, not the agent's token generation. Target lines
 remain capped at 1,600 characters in prompts; visual selections remain capped
 at 4,000 characters.
+
+The ACP SDK filters the inherited environment to a small default set including
+HOME and PATH. agent_env adds selected variables without replacing those
+defaults or forwarding the entire environment. Names are resolved at subprocess
+launch; unset variables are ignored and empty values are preserved. Supply names
+only, not NAME=value assignments. Variables must already exist in Neovim's
+environment. Restart the language server after changes, and update both the
+server executable and plugin before using this option.
+
+Only select variables the launcher needs: their values may reach the agent too.
+agentlsp does not log the values, but the agent could print them to stderr.
 
 ==============================================================================
 USAGE                                                         *agentlsp-usage*
