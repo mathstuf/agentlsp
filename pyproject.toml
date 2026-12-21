@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agentlsp"
-version = "0.1.1"
+version = "0.2.0"
 description = "Line-anchored answers from ACP agents over the Language Server Protocol"
 readme = "README.md"
 requires-python = ">=3.11"
