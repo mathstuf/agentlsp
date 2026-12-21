@@ -1,4 +1,4 @@
-# Unreleased
+# v0.2.0
 
 - Support logging ACP interactions.
 - NeoVim: Add a `<Plug>(agentlsp-ask)` binding for easier access to asking an
