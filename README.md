@@ -154,11 +154,18 @@ server, pass `--log-level debug --log-file /path/to/agentlsp.log` before `--`;
 without `--log-file`, logs go to stderr, never LSP stdout. The CLI requires the
 log directory to exist; the plugin creates it.
 
-Application logs include paths, document URIs, positions, counts, timings, and
-exception types/stack locations, but not source, questions, replies, environment
-variables, or launch arguments. Protocol-library debug logging is not enabled.
-Agent subprocess stderr remains inherited and is not copied into this file;
-agent stderr and Neovim's separate LSP logs may contain sensitive data. Log files
+agentlsp's own diagnostic records include paths, document URIs, positions,
+counts, timings, and exception types/stack locations, but not source, questions,
+replies, environment variables, or launch arguments. Protocol-library debug
+logging is not enabled.
+
+ACP subprocess stderr is also copied into the log file as warning-level
+`ACP stderr:` entries, including output during initialization and shutdown.
+It is still forwarded to the server's stderr, without duplication when no log
+file is configured. Long or partial lines may span multiple log entries;
+invalid UTF-8 is replaced in the log while the original bytes are forwarded.
+**Agent stderr is not redacted and may contain source, replies, or secrets.**
+Treat this file and Neovim's separate LSP log as potentially sensitive. Log files
 append across restarts; remove or rotate them when finished troubleshooting.
 
 ### Sandboxing

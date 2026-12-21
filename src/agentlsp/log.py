@@ -1,6 +1,9 @@
-"""Application-only logging, separate from LSP and ACP wire traffic."""
+"""Diagnostic logging, separate from LSP and ACP wire traffic."""
 
+import asyncio
+import codecs
 import logging
+import sys
 import traceback
 
 LEVELS = ("debug", "info", "warning", "error")
@@ -37,3 +40,31 @@ def failure(stage: str, error: Exception):
             f"{frame.filename}:{frame.lineno} in {frame.name}" for frame in frames
         ),
     )
+
+
+def _log_agent_stderr(text: str):
+    # stderr was already forwarded; a stream handler would duplicate it.
+    if any(isinstance(handler, logging.FileHandler) for handler in logger.handlers):
+        for line in text.splitlines():
+            logger.warning("ACP stderr: %s", line)
+
+
+async def copy_agent_stderr(stream: asyncio.StreamReader):
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    try:
+        # Bounded reads also handle long lines and output without a newline.
+        while data := await stream.read(4096):
+            text = decoder.decode(data)
+            try:
+                output = getattr(sys.stderr, "buffer", None)
+                if output is not None:
+                    output.write(data)
+                else:
+                    sys.stderr.write(text)
+                sys.stderr.flush()
+            except (OSError, ValueError):
+                # A closed editor stderr must not prevent draining the agent.
+                pass
+            _log_agent_stderr(text)
+    finally:
+        _log_agent_stderr(decoder.decode(b"", final=True))

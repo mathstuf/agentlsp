@@ -14,7 +14,7 @@ from acp.schema import (
     TextContentBlock,
 )
 
-from .log import failure, logger
+from .log import copy_agent_stderr, failure, logger
 
 DEFAULT_MAX_REPLY_CHARS = 4_000
 
@@ -65,11 +65,16 @@ class AcpAgent:
         self._ready: asyncio.Future[ClientSideConnection] | None = None
 
     async def _run_process(self, ready: asyncio.Future[ClientSideConnection]):
+        stderr_task = None
         try:
             logger.info("ACP subprocess starting")
             async with spawn_agent_process(
-                self.client, *self.command, transport_kwargs={"stderr": None}
-            ) as (connection, _):
+                self.client,
+                *self.command,
+                transport_kwargs={"stderr": asyncio.subprocess.PIPE},
+            ) as (connection, process):
+                assert process.stderr is not None
+                stderr_task = asyncio.create_task(copy_agent_stderr(process.stderr))
                 logger.debug("ACP initialize requested protocol=%s", PROTOCOL_VERSION)
                 response = await connection.initialize(
                     protocol_version=PROTOCOL_VERSION,
@@ -96,6 +101,19 @@ class AcpAgent:
                 ready.set_exception(error)
             else:
                 raise
+        finally:
+            if stderr_task is not None:
+                try:
+                    # Keep draining during transport shutdown, including its final output.
+                    async with asyncio.timeout(1):
+                        await asyncio.shield(stderr_task)
+                except TimeoutError:
+                    logger.debug("ACP stderr drain timed out")
+                except OSError as error:
+                    failure("ACP stderr", error)
+                finally:
+                    stderr_task.cancel()
+                    await asyncio.gather(stderr_task, return_exceptions=True)
 
     async def close(self):
         process, self._process = self._process, None

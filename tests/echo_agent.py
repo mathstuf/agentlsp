@@ -84,4 +84,6 @@ class EchoAgent(Agent):
 
 
 if __name__ == "__main__":
+    if "--stderr" in sys.argv:
+        print("echo agent stderr", file=sys.stderr, flush=True)
     asyncio.run(run_agent(EchoAgent()))

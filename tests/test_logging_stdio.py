@@ -37,6 +37,7 @@ async def exercise_logging(filename):
         sys.executable,
         str(Path(__file__).with_name("echo_agent.py")),
         "private-launch-argument",
+        "--stderr",
     )
     try:
         await client.initialize_async(
@@ -55,6 +56,7 @@ async def exercise_logging(filename):
         await client.workspace_execute_command_async(
             types.ExecuteCommandParams(ask.command, ask.arguments)
         )
+        assert await client._server.stderr.readline() == b"echo agent stderr\n"
         (answer,) = (await diagnostics.get()).diagnostics
         assert answer.message == (
             "Session 1, turn 1: private_question → private_source()"
@@ -86,6 +88,7 @@ def test_stdio_logging_explains_missing_actions_without_logging_content(tmp_path
         "code actions question_found=True",
         "code actions returned count=1",
         "ACP subprocess starting",
+        "ACP stderr: echo agent stderr",
         "ACP initialized",
         "ACP session created",
         "ACP turn completed",
