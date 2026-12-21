@@ -35,6 +35,7 @@ def test_main_passes_limits_to_the_server(
 ):
     create = Mock()
     monkeypatch.setattr(server, "create_server", create)
+    monkeypatch.setattr(server, "configure", Mock())
     monkeypatch.setattr(
         sys, "argv", ["agentlsp", *options, "--", "agent", "--agent-option"]
     )
@@ -49,6 +50,38 @@ def test_main_passes_limits_to_the_server(
     create.return_value.start_io.assert_called_once_with()
 
 
+def test_main_configures_logging_before_starting_server(monkeypatch, tmp_path):
+    filename = str(tmp_path / "agentlsp.log")
+    configure = Mock()
+    create = Mock()
+    monkeypatch.setattr(server, "configure", configure)
+    monkeypatch.setattr(server, "create_server", create)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["agentlsp", "--log-level", "debug", "--log-file", filename, "--", "agent"],
+    )
+
+    def create_server(*args, **kwargs):
+        configure.assert_called_once_with("debug", filename)
+        return Mock()
+
+    create.side_effect = create_server
+    server.main()
+    create.assert_called_once()
+
+
+def test_main_reports_unwritable_log_file(monkeypatch, tmp_path, capsys):
+    filename = tmp_path / "missing" / "agentlsp.log"
+    monkeypatch.setattr(
+        sys, "argv", ["agentlsp", "--log-file", str(filename), "--", "agent"]
+    )
+    with pytest.raises(SystemExit) as exit_info:
+        server.main()
+    assert exit_info.value.code == 2
+    assert "agentlsp: error: cannot open log file:" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     "option,value,error",
     [
@@ -56,6 +89,11 @@ def test_main_passes_limits_to_the_server(
         ("--max-reply-chars", "-1", "--max-reply-chars must be positive"),
         ("--context-lines", "-1", "--context-lines must be nonnegative"),
         ("--context-chars", "-1", "--context-chars must be nonnegative"),
+        (
+            "--log-level",
+            "verbose",
+            "argument --log-level: invalid choice: 'verbose' (choose from 'debug', 'info', 'warning', 'error')",
+        ),
         (
             "--max-reply-chars",
             "1.5",

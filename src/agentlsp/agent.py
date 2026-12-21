@@ -2,6 +2,7 @@
 
 import asyncio
 from dataclasses import dataclass
+from time import monotonic
 
 from acp import PROTOCOL_VERSION, Client, RequestError, spawn_agent_process
 from acp.client.connection import ClientSideConnection
@@ -12,6 +13,8 @@ from acp.schema import (
     RequestPermissionResponse,
     TextContentBlock,
 )
+
+from .log import failure, logger
 
 DEFAULT_MAX_REPLY_CHARS = 4_000
 
@@ -27,6 +30,7 @@ class TextClient(Client):
         self.reply = ""
 
     async def request_permission(self, session_id, tool_call, options, **kwargs):
+        logger.debug("ACP permission request denied")
         return RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
 
     async def session_update(self, session_id, update, **kwargs):
@@ -62,22 +66,32 @@ class AcpAgent:
 
     async def _run_process(self, ready: asyncio.Future[ClientSideConnection]):
         try:
+            logger.info("ACP subprocess starting")
             async with spawn_agent_process(
                 self.client, *self.command, transport_kwargs={"stderr": None}
             ) as (connection, _):
+                logger.debug("ACP initialize requested protocol=%s", PROTOCOL_VERSION)
                 response = await connection.initialize(
                     protocol_version=PROTOCOL_VERSION,
                     client_capabilities=ClientCapabilities(),
                 )
                 if response.protocol_version != PROTOCOL_VERSION:
+                    logger.warning(
+                        "ACP protocol mismatch expected=%s received=%s",
+                        PROTOCOL_VERSION,
+                        response.protocol_version,
+                    )
                     raise AgentError("the configured agent does not support ACP v1")
                 ready.set_result(connection)
+                logger.info("ACP initialized protocol=%s", response.protocol_version)
                 # Owning the context in this task also cleans up on LSP stdin EOF.
                 await asyncio.Future()
         except asyncio.CancelledError:
+            logger.debug("ACP subprocess owner cancelled")
             ready.cancel()
             raise
         except Exception as error:
+            failure("ACP connection", error)
             if not ready.done():
                 ready.set_exception(error)
             else:
@@ -87,6 +101,7 @@ class AcpAgent:
         process, self._process = self._process, None
         self._ready = None
         if process is not None:
+            logger.debug("ACP subprocess closing")
             process.cancel()
             await asyncio.gather(process, return_exceptions=True)
 
@@ -99,23 +114,38 @@ class AcpAgent:
     async def prompt(
         self, text: str, cwd: str, session: Session | None = None
     ) -> tuple[Session, str]:
+        started = monotonic()
+        logger.debug("ACP turn queued follow_up=%s", session is not None)
         async with self._turn_lock:
             try:
                 async with asyncio.timeout(self.timeout):
                     connection = await self._connect()
                     if session is None:
+                        logger.debug("ACP session creation requested cwd=%r", cwd)
                         response = await connection.new_session(cwd=cwd, mcp_servers=[])
                         session = Session(connection, response.session_id)
+                        logger.debug("ACP session created")
                     elif session.connection is not connection:
+                        logger.warning("ACP session rejected: agent restarted")
                         raise AgentError("the agent restarted; ask the question again")
 
-                    return session, await self._prompt_session(session, text)
+                    logger.debug("ACP prompt started")
+                    reply = await self._prompt_session(session, text)
+                    logger.info(
+                        "ACP turn completed elapsed=%.3fs reply_chars=%d",
+                        monotonic() - started,
+                        len(reply),
+                    )
+                    return session, reply
             except TimeoutError:
+                logger.warning("ACP turn timed out timeout=%s", self.timeout)
                 await self.close()
                 raise AgentError("the agent timed out") from None
             except AgentError:
+                logger.warning("ACP turn rejected")
                 raise
             except Exception as error:
+                failure("ACP turn", error)
                 await self.close()
                 raise AgentError(str(error) or type(error).__name__) from error
 
@@ -131,11 +161,14 @@ class AcpAgent:
             response = await asyncio.shield(turn)
             reply = self.client.reply.strip()
             if response.stop_reason != "end_turn":
+                logger.warning("ACP prompt stopped reason=%s", response.stop_reason)
                 raise AgentError(f"the agent stopped: {response.stop_reason}")
             if not reply:
+                logger.warning("ACP prompt returned no text")
                 raise AgentError("the agent returned no text")
             return reply
         except asyncio.CancelledError:
+            logger.debug("ACP prompt cancelled")
             try:
                 async with asyncio.timeout(1):
                     await session.connection.cancel(session_id=session.id)

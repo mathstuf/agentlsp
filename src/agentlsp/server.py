@@ -13,6 +13,7 @@ from lsprotocol import types
 from pygls.lsp.server import LanguageServer
 
 from .agent import DEFAULT_MAX_REPLY_CHARS, AcpAgent, AgentError, Session
+from .log import LEVELS, configure, logger
 from .questions import (
     DEFAULT_CONTEXT_LIMITS,
     MAX_QUESTION_CHARS,
@@ -78,6 +79,7 @@ class AgentServer(LanguageServer):
                         data={"id": id_},
                     )
                 )
+        logger.debug("publish diagnostics uri=%r count=%d", uri, len(diagnostics))
         self.text_document_publish_diagnostics(
             types.PublishDiagnosticsParams(
                 uri=uri,
@@ -100,6 +102,7 @@ class AgentServer(LanguageServer):
             and annotation.question == question
             for annotation in self.annotations.values()
         ):
+            logger.debug("answer skipped: duplicate annotation uri=%r", uri)
             return
 
         id_ = uuid4().hex
@@ -107,15 +110,19 @@ class AgentServer(LanguageServer):
         self.jobs.add(task)
         annotation = Annotation(uri, question, range_, task)
         self.annotations[id_] = annotation
+        logger.info("answer started annotation=%s uri=%r", id_, uri)
         try:
             session, answer = await self.agent.prompt(question.prompt(), self.cwd())
             if id_ in self.annotations:
                 annotation.session = session
                 annotation.answer = answer
                 self.publish(uri)
+                logger.info("answer published annotation=%s", id_)
         except AgentError as error:
+            logger.warning("answer failed annotation=%s", id_)
             self.warn(str(error))
         except asyncio.CancelledError:
+            logger.info("answer cancelled annotation=%s", id_)
             # Complete pygls's executeCommand request when an edit cancels the turn.
             return
         finally:
@@ -163,24 +170,56 @@ def create_server(
         AcpAgent(command, timeout, max_reply_chars=max_reply_chars), cwd
     )
 
+    @server.feature(types.INITIALIZED)
+    def initialized(_params: types.InitializedParams):
+        logger.info(
+            "LSP initialized workspace=%r agent_cwd=%r",
+            server.workspace.root_path,
+            server.cwd(),
+        )
+
+    @server.feature(types.TEXT_DOCUMENT_DID_OPEN)
+    def did_open(params: types.DidOpenTextDocumentParams):
+        document = params.text_document
+        logger.debug(
+            "document opened uri=%r language=%r version=%s",
+            document.uri,
+            document.language_id,
+            document.version,
+        )
+
     @server.feature(
         types.TEXT_DOCUMENT_CODE_ACTION,
         types.CodeActionOptions(code_action_kinds=[ACTION_KIND]),
     )
     def code_actions(params: types.CodeActionParams):
+        logger.debug(
+            "code actions requested uri=%r line=%d character=%d only=%r",
+            params.text_document.uri,
+            params.range.start.line + 1,
+            params.range.start.character,
+            params.context.only,
+        )
         if params.context.only and not any(
             ACTION_KIND == kind or ACTION_KIND.startswith(f"{kind}.")
             for kind in params.context.only
         ):
+            logger.debug("code actions skipped: action kind excluded")
             return []
         uri = params.text_document.uri
         document = server.document(uri)
         if document is None:
+            logger.debug("code actions skipped: document not open")
             return []
         line = params.range.start.line
         lines = document.lines
         question = question_at(lines, line, context_limits) or question_at(
             lines, line - 1, context_limits
+        )
+        logger.debug(
+            "code actions question_found=%s document_version=%s",
+            question is not None,
+            document.version,
         )
         matching = [
             (id_, item)
@@ -212,16 +251,24 @@ def create_server(
                     "Ask Agent", ASK, uri, question.comment_line, document.version
                 )
             )
+        logger.debug(
+            "code actions returned count=%d matching_annotations=%d",
+            len(actions),
+            len(matching),
+        )
         return actions
 
     @server.command(ASK)
     async def ask(uri: str, line: int, version: int):
+        logger.debug("ask requested uri=%r line=%d version=%s", uri, line + 1, version)
         document = server.document(uri)
         if document is None or document.version != version:
+            logger.debug("ask skipped: document missing or version changed")
             server.warn("the buffer changed; invoke Ask Agent again")
             return
         question = question_at(document.lines, line, context_limits)
         if question is None:
+            logger.debug("ask skipped: no valid question at requested line")
             return
         target_line = question.target_line
         start = len(question.target) - len(question.target.lstrip())
@@ -235,6 +282,7 @@ def create_server(
 
     @server.command(ASK_SELECTION)
     async def ask_selection(uri: str, selection: types.Range, text: str, snapshot: str):
+        logger.debug("selection requested uri=%r", uri)
         document = server.document(uri)
         if document is None:
             server.warn("the buffer is no longer open")
@@ -270,6 +318,7 @@ def create_server(
 
     @server.command(FOLLOW_UP)
     async def follow_up(id_: str, text: str):
+        logger.debug("follow-up requested annotation=%s", id_)
         annotation = server.annotations.get(id_)
         if annotation is None or annotation.session is None:
             server.warn("the annotation is no longer available")
@@ -300,6 +349,9 @@ def create_server(
     @server.feature(types.TEXT_DOCUMENT_DID_CHANGE)
     def did_change(params: types.DidChangeTextDocumentParams):
         uri = params.text_document.uri
+        logger.debug(
+            "document changed uri=%r version=%s", uri, params.text_document.version
+        )
         document = server.document(uri)
         if document is None:
             return
@@ -323,17 +375,20 @@ def create_server(
         for id_ in stale:
             server.remove(id_)
         if stale:
+            logger.debug("annotations invalidated count=%d", len(stale))
             server.publish(uri)
 
     @server.feature(types.TEXT_DOCUMENT_DID_CLOSE)
     def did_close(params: types.DidCloseTextDocumentParams):
         uri = params.text_document.uri
+        logger.debug("document closed uri=%r", uri)
         for id_ in [id_ for id_, item in server.annotations.items() if item.uri == uri]:
             server.remove(id_)
         server.publish(uri)
 
     @server.feature(types.SHUTDOWN)
     async def shutdown(*_):
+        logger.info("LSP shutdown pending_jobs=%d", len(server.jobs))
         jobs = list(server.jobs)
         for task in jobs:
             task.cancel()
@@ -358,6 +413,15 @@ def main():
     )
     parser.add_argument(
         "--timeout", type=float, default=45, help="seconds per ACP turn (default: 45)"
+    )
+    parser.add_argument(
+        "--log-level",
+        choices=LEVELS,
+        default="warning",
+        help="application log level (default: warning)",
+    )
+    parser.add_argument(
+        "--log-file", help="append application logs to this file instead of stderr"
     )
     parser.add_argument(
         "--max-reply-chars",
@@ -394,6 +458,19 @@ def main():
         parser.error("--context-lines must be nonnegative")
     if args.context_chars < 0:
         parser.error("--context-chars must be nonnegative")
+    try:
+        configure(args.log_level, args.log_file)
+    except OSError as error:
+        parser.error(f"cannot open log file: {error}")
+    logger.info(
+        "server starting version=%s pid=%d timeout=%s max_reply_chars=%d context_lines=%d context_chars=%d",
+        metadata.version("agentlsp"),
+        os.getpid(),
+        args.timeout,
+        args.max_reply_chars,
+        args.context_lines,
+        args.context_chars,
+    )
     create_server(
         command,
         args.agent_cwd,

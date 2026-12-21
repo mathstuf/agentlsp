@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from lsprotocol import types
 from pygls.workspace import TextDocument
 
+from .log import logger
+
 DIRECTIVE = re.compile(r"^\s*(?:#|//|--|;)\s*agentlsp:\s*(.+?)\s*$")
 MAX_QUESTION_CHARS = 1_000
 MAX_SELECTION_CHARS = 4_000
@@ -98,14 +100,28 @@ def question_at(
     limits: ContextLimits = DEFAULT_CONTEXT_LIMITS,
 ) -> Question | None:
     if not 0 <= comment_line < len(lines) - 1:
+        logger.debug(
+            "question rejected line=%d: no following target line", comment_line + 1
+        )
         return None
 
     match = DIRECTIVE.fullmatch(lines[comment_line].rstrip("\r\n"))
-    if match is None or not 0 < len(text := match[1].strip()) <= MAX_QUESTION_CHARS:
+    if match is None:
+        logger.debug(
+            "question rejected line=%d: no question directive", comment_line + 1
+        )
+        return None
+    if not 0 < len(text := match[1].strip()) <= MAX_QUESTION_CHARS:
+        logger.debug(
+            "question rejected line=%d: invalid question length", comment_line + 1
+        )
         return None
 
     target = lines[comment_line + 1].rstrip("\r\n")
     if not target.strip() or DIRECTIVE.fullmatch(target):
+        logger.debug(
+            "question rejected line=%d: blank or directive target", comment_line + 1
+        )
         return None
 
     before = after = ""

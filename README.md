@@ -149,6 +149,7 @@ An empty sandbox without the project mounted will not expose those files.
 
 ```sh
 uv sync --locked
+mkdir -p tmp
 uv run --no-sync pytest --basetemp=tmp/pytest
 uv run --no-sync ruff check src tests
 uv run --no-sync ruff format --check src tests
@@ -157,6 +158,9 @@ uv run --no-sync zizmor --offline --persona auditor --strict-collection .github
 stylua --check lua plugin tests/neovim_smoke.lua
 uv build --no-sources
 ```
+
+Create `tmp` before running pytest: `--basetemp` creates its own directory, but
+requires the parent to exist.
 
 Install StyLua 2.7.0 separately for the Lua formatting check; its configuration
 is in `.stylua.toml`. To apply formatting, run either formatter without `--check`.
