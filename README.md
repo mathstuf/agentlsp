@@ -30,6 +30,8 @@ require("agentlsp").setup({
   -- max_reply_chars = 4000,  -- retained characters per reply
   -- context_lines = 4,       -- surrounding lines per side
   -- context_chars = 1200,    -- surrounding characters per side
+  -- log_level = "debug",    -- troubleshoot editor/server communication
+  -- log_file = "/absolute/path/to/agentlsp.log",
 })
 ```
 
@@ -112,6 +114,60 @@ an annotation, apart from changes to the question, target, or their location.
 These settings do not change the 1,600-character target-line prompt cap or the
 4,000-character visual-selection cap.
 
+### Troubleshooting
+
+If **Ask Agent** is missing:
+
+1. Check `:set filetype?` and `:ALEInfo`. `agentlsp` must be **enabled**, not
+   merely listed as available. Bash buffers normally use filetype `sh`, not
+   `bash`; include that filetype in `setup`.
+2. `setup` registers linters but does not enable them. ALE selects
+   `g:ale_linters` entries by filetype. When updating this Vim variable from
+   Lua, modify a local copy and assign it back:
+
+   ```lua
+   local linters = vim.g.ale_linters or {}
+   linters.python = linters.python or {}
+   table.insert(linters.python, "agentlsp")
+   vim.g.ale_linters = linters
+   ```
+3. Check `:lua print(vim.fn.executable("agentlsp"))`; it should print `1`,
+   or configure `executable` with the full installed path.
+4. Put the cursor on the question comment or the code line immediately below
+   it. Use a supported comment prefix (`#`, `//`, `--`, or `;`), a nonempty
+   question of at most 1,000 characters, and a nonblank target line.
+
+To trace the failure, add `log_level = "debug"` to your existing `setup` call
+and restart Neovim. Editor and server logs append to
+`vim.fn.stdpath("log") .. "/agentlsp.log"` by default; `log_file` overrides
+that location. Reinstall the server after updating the plugin
+(`uv tool install --force .`) so both understand the logging options.
+
+Look for `register linter` and `executable check` (editor), `server starting`
+and `LSP initialized` (server), then `code actions requested`. Missing stages
+show where communication stopped. `question rejected` and `code actions
+returned` explain why a request did not offer **Ask Agent**. ACP startup is
+lazy: no ACP log entries are expected until you invoke an action.
+
+Log levels are `debug`, `info`, `warning` (default), and `error`. For a standalone
+server, pass `--log-level debug --log-file /path/to/agentlsp.log` before `--`;
+without `--log-file`, logs go to stderr, never LSP stdout. The CLI requires the
+log directory to exist; the plugin creates it.
+
+agentlsp's own diagnostic records include paths, document URIs, positions,
+counts, timings, and exception types/stack locations, but not source, questions,
+replies, environment variables, or launch arguments. Protocol-library debug
+logging is not enabled.
+
+ACP subprocess stderr is also copied into the log file as warning-level
+`ACP stderr:` entries, including output during initialization and shutdown.
+It is still forwarded to the server's stderr, without duplication when no log
+file is configured. Long or partial lines may span multiple log entries;
+invalid UTF-8 is replaced in the log while the original bytes are forwarded.
+**Agent stderr is not redacted and may contain source, replies, or secrets.**
+Treat this file and Neovim's separate LSP log as potentially sensitive. Log files
+append across restarts; remove or rotate them when finished troubleshooting.
+
 ### Sandboxing
 
 Use an OS sandbox or container launcher for a real agent. `agentlsp` declines
@@ -149,6 +205,7 @@ An empty sandbox without the project mounted will not expose those files.
 
 ```sh
 uv sync --locked
+mkdir -p tmp
 uv run --no-sync pytest --basetemp=tmp/pytest
 uv run --no-sync ruff check src tests
 uv run --no-sync ruff format --check src tests
@@ -157,6 +214,9 @@ uv run --no-sync zizmor --offline --persona auditor --strict-collection .github
 stylua --check lua plugin tests/neovim_smoke.lua
 uv build --no-sources
 ```
+
+Create `tmp` before running pytest: `--basetemp` creates its own directory, but
+requires the parent to exist.
 
 Install StyLua 2.7.0 separately for the Lua formatting check; its configuration
 is in `.stylua.toml`. To apply formatting, run either formatter without `--check`.

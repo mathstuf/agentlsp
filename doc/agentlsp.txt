@@ -39,6 +39,11 @@ through `setup()` doesn't change `g:ale_linters` or `b:ale_linters`.
   `context_chars`
                 Maximum surrounding characters on each side of a comment
                 target. Defaults to 1,200; must be a nonnegative integer.
+  `log_level`   Application log level: `"debug"`, `"info"`, `"warning"` (default),
+                or `"error"`. Use debug to diagnose missing code actions.
+  `log_file`    Shared editor/server log file. Defaults to
+                `vim.fn.stdpath("log") .. "/agentlsp.log"`. Appends to the file;
+                the plugin creates its parent directory.
 
 Restart the language server after changing these options. The corresponding
 CLI flags are `--max-reply-chars`, `--context-lines`, and `--context-chars`;
@@ -92,5 +97,46 @@ Lua: `require("agentlsp").dismiss()`
                                         *<Plug>(agentlsp-continue-discussion)*
 Prompt for a follow-up to the agent annotation at the cursor.
 Lua: `require("agentlsp").continue_discussion()`
+
+==============================================================================
+TROUBLESHOOTING                                       *agentlsp-troubleshooting*
+
+For missing Ask Agent actions, check `:set filetype?` and `:ALEInfo`. agentlsp
+must be enabled, not just available. Bash buffers normally use filetype "sh".
+Register and enable agentlsp for that filetype, rather than "bash".
+
+The cursor must be on a question comment or its immediately following nonblank
+target. Supported comment prefixes are #, //, --, and ;. Questions must contain
+1-1,000 characters.
+
+Add `log_level = "debug"` to your existing setup call, restart Neovim, and read
+`vim.fn.stdpath("log") .. "/agentlsp.log"` (or your configured log_file).
+Reinstall the executable after updating the plugin with `uv tool install --force .`.
+Look for these stages:
+
+  register linter / executable check   Editor registration and executable check
+  server starting / LSP initialized    Server launch and LSP handshake
+  code actions requested              Editor request reached the server
+  question rejected                   Why a candidate comment was not accepted
+  code actions returned               Number of actions offered
+  ACP subprocess starting             Agent launch, only after invoking an action
+
+The CLI equivalents are `--log-level` and `--log-file`, before `--`. Without
+--log-file the CLI logs to stderr, never stdout; its log directory must exist.
+Logs append across restarts. Delete or rotate them after troubleshooting.
+
+agentlsp's own diagnostic records contain operational metadata such as paths,
+URIs, positions, timings, and exception types/stack locations, not buffer
+contents, questions, replies, environment variables, or launch arguments.
+Protocol-library debug logs are not enabled.
+
+ACP subprocess stderr is copied to the log file as warning-level "ACP stderr:"
+entries, including initialization and shutdown output. It is also forwarded to
+server stderr, without duplication when no log file is configured. Long or
+partial lines may span multiple entries; invalid UTF-8 is replaced in the log
+while the original bytes are forwarded.
+
+Agent stderr is NOT redacted and may contain source, replies, or secrets.
+Treat this file and Neovim's separate LSP log as potentially sensitive.
 
  vim:tw=78:ts=8:noet:ft=help:norl:

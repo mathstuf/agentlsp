@@ -10,15 +10,27 @@ vim.cmd.runtime("plugin/ale.vim")
 vim.cmd.runtime("plugin/agentlsp.lua")
 assert(package.loaded.agentlsp == nil, "loading the plugin should defer setup")
 
+vim.fn.mkdir(root .. "/tmp", "p")
+local log_file = root .. "/tmp/agentlsp smoke.log"
+vim.fn.writefile({}, log_file)
+local logger = require("agentlsp.log")
+assert(not pcall(logger.configure, { log_level = "verbose", log_file = log_file }))
+logger.configure({ log_level = "warning", log_file = log_file })
+logger.debug("hidden debug entry")
+logger.warning("visible warning entry")
+local filtered_log = table.concat(vim.fn.readfile(log_file), "\n")
+assert(filtered_log:find("WARNING agentlsp.editor: visible warning entry", 1, true))
+assert(not filtered_log:find("hidden debug entry", 1, true))
 require("agentlsp").setup({
   executable = vim.env.AGENTLSP_BIN or root .. "/.venv/bin/agentlsp",
   agent = { root .. "/.venv/bin/python", root .. "/tests/echo_agent.py" },
   max_reply_chars = 256,
   context_lines = 0,
   context_chars = 0,
+  log_level = "debug",
+  log_file = log_file,
 })
 
-vim.fn.mkdir(root .. "/tmp", "p")
 vim.cmd.edit(root .. "/tmp/agentlsp-smoke.py")
 vim.bo.filetype = "python"
 local buffer = vim.api.nvim_get_current_buf()
@@ -163,4 +175,21 @@ assert(
   diagnostic_is(prefix .. string.rep("x", 256 - vim.fn.strchars(prefix))),
   "the configured reply limit was not forwarded to the language server"
 )
+local log = table.concat(vim.fn.readfile(log_file), "\n")
+for _, event in ipairs({
+  "register linter",
+  "executable check",
+  "available=true",
+  "LspAttach",
+  "server starting",
+  "LSP initialized",
+  "code actions requested",
+  "code actions returned",
+  "ACP turn completed",
+}) do
+  assert(log:find(event, 1, true), "missing log event: " .. event)
+end
+assert(not log:find("explain this call", 1, true), "log contains question text")
+assert(not log:find("run('🦆')", 1, true), "log contains source text")
+assert(not log:find("Session 1, turn 1", 1, true), "log contains reply text")
 print("agentlsp ALE smoke test passed")
