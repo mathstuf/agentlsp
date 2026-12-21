@@ -3,6 +3,10 @@ if vim.g.loaded_agentlsp or vim.fn.has("nvim-0.11") == 0 then
 end
 vim.g.loaded_agentlsp = true
 
+vim.keymap.set("n", "<Plug>(agentlsp-ask)", function()
+  require("agentlsp").ask()
+end, { desc = "Ask Agent about comment question" })
+
 vim.keymap.set("x", "<Plug>(agentlsp-ask-selection)", function()
   require("agentlsp").ask_selection()
 end, { desc = "Ask Agent about selection" })
